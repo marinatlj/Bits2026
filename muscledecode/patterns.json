@@ -1,0 +1,244 @@
+[
+  {
+    "code": "COL6",
+    "title": "Miopatías de colágeno VI",
+    "context": "Ullrich y Bethlem agrupadas. Las medias de ambos grupos pueden ocultar diferencias individuales.",
+    "higher": [
+      "adductor magnus"
+    ],
+    "lower": [
+      "gracilis",
+      "adductor longus",
+      "sartorius"
+    ],
+    "sources": [
+      {
+        "file": "col6/CMJ-129-1811.pdf",
+        "pages": [
+          1
+        ],
+        "sha256": "c1c910286acb209ce948b5e6404b95611c436c9a7675613d863b4529d9201f94"
+      }
+    ]
+  },
+  {
+    "code": "DMD",
+    "title": "Distrofia muscular de Duchenne",
+    "context": "50 niños de 4 a 15 años. El estudio separa sustitución fibrograsa en T1 de edema en STIR.",
+    "higher": [
+      "adductor magnus",
+      "gluteus medius",
+      "gluteus minimus"
+    ],
+    "lower": [
+      "gracilis",
+      "sartorius",
+      "semimembranosus"
+    ],
+    "sources": [
+      {
+        "file": "dmd/1-s2.0-S0960896616300256-main.pdf",
+        "pages": [
+          1,
+          3
+        ],
+        "sha256": "e356440e7f3c97b38b35e7cf9ee507f0c3bbdcf8021a3965fdd60469559f5377"
+      }
+    ]
+  },
+  {
+    "code": "LAMA2",
+    "title": "Distrofia muscular relacionada con LAMA2",
+    "context": "El aductor largo puede afectarse con la duración de la enfermedad. En LGMDR23 se describe un patrón a mitad del muslo.",
+    "higher": [
+      "adductor magnus",
+      "biceps femoris long head"
+    ],
+    "lower": [
+      "adductor longus"
+    ],
+    "sources": [
+      {
+        "file": "lama2/PIIS0960896621006520.pdf",
+        "pages": [
+          1
+        ],
+        "sha256": "3a03054a312b4c00c632d935c5ca9547c957d5c86b33ec21564ee55d9413834f"
+      }
+    ]
+  },
+  {
+    "code": "LMNA",
+    "title": "Distrofias musculares relacionadas con LMNA",
+    "context": "La afectación de los vastos puede ser menos evidente en fases iniciales de la forma congénita. Se priorizan rasgos compartidos entre fenotipos.",
+    "higher": [
+      "adductor magnus",
+      "semimembranosus",
+      "biceps femoris long head",
+      "biceps femoris short head"
+    ],
+    "lower": [
+      "gracilis",
+      "sartorius"
+    ],
+    "sources": [
+      {
+        "file": "lmna/CMJ-131-1472.pdf",
+        "pages": [
+          1,
+          5
+        ],
+        "sha256": "d24ab38221cf8e3fd6f7b7f69063d5d67f36ba47d6eaec44bc8d0d85a7778964"
+      }
+    ]
+  },
+  {
+    "code": "RYR1",
+    "title": "Miopatías relacionadas con RYR1",
+    "context": "Patrón típico de una parte de la cohorte. Hay formas difusas y solapamiento con SEPN1.",
+    "higher": [
+      "adductor magnus",
+      "sartorius",
+      "vastus lateralis",
+      "vastus intermedius",
+      "vastus medialis"
+    ],
+    "lower": [
+      "rectus femoris",
+      "adductor longus",
+      "gracilis"
+    ],
+    "sources": [
+      {
+        "file": "RYR1/noc15020_1171_1179.pdf",
+        "pages": [
+          2,
+          6
+        ],
+        "sha256": "a798f255c2171915a54da0c55b5f627107ece8f6ce7a6c7ea74d5e39bd227918"
+      }
+    ]
+  },
+  {
+    "code": "SEPN1",
+    "title": "Miopatía relacionada con SELENON (SEPN1)",
+    "context": "También se describen cambios axiales y pérdida de volumen. La comparación de grasa solo recoge parte del patrón.",
+    "higher": [
+      "semimembranosus",
+      "sartorius"
+    ],
+    "lower": [
+      "gracilis",
+      "adductor longus",
+      "semitendinosus"
+    ],
+    "sources": [
+      {
+        "file": "sepn1/2015 M&N SEPN1.pdf",
+        "pages": [
+          5,
+          6
+        ],
+        "sha256": "a714c37401e5dd42c743c7a191c0c57d67101a0551a31da9eadddae54da580dd"
+      }
+    ]
+  },
+  {
+    "code": "SMA",
+    "title": "Atrofia muscular espinal tipo 3",
+    "context": "El estudio describe afectación marcada del cuádriceps en conjunto. No se asigna su resultado a cada cabeza por separado.",
+    "higher": [],
+    "lower": [
+      "adductor longus",
+      "gracilis",
+      "sartorius",
+      "semimembranosus",
+      "biceps femoris short head"
+    ],
+    "sources": [
+      {
+        "file": "sma/3452416_59.pdf",
+        "pages": [
+          1,
+          3,
+          4
+        ],
+        "sha256": "cda0ec523e09972a46735c454c269a75e7b5a535c57a58f9968606752399c896"
+      }
+    ]
+  },
+  {
+    "code": "TK2",
+    "title": "Deficiencia de timidina cinasa 2",
+    "context": "Evidencia en adultos. El segundo estudio incluye varios genotipos. Se conserva solo la referencia descriptiva del subgrupo TK2, sin extrapolar a pacientes pediátricos.",
+    "higher": [
+      "gluteus maximus",
+      "sartorius",
+      "medial gastrocnemius",
+      "gracilis"
+    ],
+    "lower": [],
+    "sources": [
+      {
+        "file": "TK2/415_2021_Article_10957.pdf",
+        "pages": [
+          1,
+          5
+        ],
+        "sha256": "35d1e97ae7ec833771a6668c7d610d696ea99b450ea4a1e1568a537db6acecfb"
+      },
+      {
+        "file": "TK2/JCSM-17-e70380.pdf",
+        "pages": [
+          7,
+          12
+        ],
+        "sha256": "8df009d06f8765d41e5abd9289d06a0a8646bd09de8f5e68db7461da6bcd4b6c"
+      }
+    ]
+  },
+  {
+    "code": "TPM3",
+    "title": "Miopatía nemalínica relacionada con TPM3",
+    "context": "Se describe también el bíceps femoral en conjunto. No se extrapola a cada cabeza ni a otros genotipos de miopatía nemalínica.",
+    "higher": [
+      "adductor magnus"
+    ],
+    "lower": [
+      "rectus femoris",
+      "adductor longus",
+      "gracilis"
+    ],
+    "sources": [
+      {
+        "file": "TPM3/ACN3-10-1219.pdf",
+        "pages": [
+          1
+        ],
+        "sha256": "964dbedce24d80c8feecc242b9e9897dfa8e4277a7b11bac270253ed900eaba7"
+      }
+    ]
+  },
+  {
+    "code": "TTN",
+    "title": "Miopatía por variantes bialélicas de TTN",
+    "context": "El semitendinoso destaca frente a los isquiotibiales vecinos, sobre todo en el muslo proximal. Los comparadores son relativos. No representa todas las titinopatías.",
+    "higher": [
+      "semitendinosus"
+    ],
+    "lower": [
+      "semimembranosus"
+    ],
+    "sources": [
+      {
+        "file": "ttn/10.1177_22143602241283391.pdf",
+        "pages": [
+          1,
+          6,
+          7
+        ],
+        "sha256": "106eb16f83a52581216e50b779e6ecfd409bb3c5c81dd789589169600115bbd8"
+      }
+    ]
+  }
+]

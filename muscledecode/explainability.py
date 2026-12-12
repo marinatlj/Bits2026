@@ -3,7 +3,7 @@ from html import escape
 
 import numpy as np
 
-from . import analysis
+from . import analysis, literature
 
 
 def build_profiles(result):
@@ -254,6 +254,7 @@ def report(result):
             body += (f'<details><summary>{title} · {len(rows)}</summary><div style="overflow:auto"><table>'
                      '<thead><tr><th>Músculo y cobertura</th><th>Motivo</th><th>Revisar cortes</th></tr></thead>'
                      f'<tbody>{"".join(rows)}</tbody></table></div></details>')
+    body += literature.panel(result, _jump, flat)
     omitted, extra, invalid, total = audit(result, body)
     gaps = sum(result["volume"].meta.get("gap_after", []))
     src = "Simulación" if result.get("demo") or result["volume"].meta.get("synthetic") else "Serie local"
