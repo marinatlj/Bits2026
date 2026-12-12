@@ -81,8 +81,12 @@ def run(root, series, use_ts, progress=gr.Progress()):
     else:
         try:
             vol = read_series(os.path.join(root, series))
-        except ValueError as e:  # SeriesError: invalid series, explained to the user
-            raise gr.Error(f"Serie no válida: {e}")
+        except Exception as e:  # SeriesError or unreadable folder: explain it and clear old results
+            msg = f"Serie no válida: {e}" if isinstance(e, ValueError) else f"No se pudo leer la serie: {e}"
+            gr.Warning(msg)
+            return (None, f"### ❌ {series}\n\n**{msg}**\n\nNo se muestra ningún resultado para esta serie.",
+                    pd.DataFrame(), gr.update(maximum=1, value=0),
+                    gr.update(choices=[("(ninguno)", -1)], value=-1), "", "", pd.DataFrame())
     progress(0.05, desc="Segmentando (MuscleMap, multiescala + espejo)…")
     res = analyse_volume(vol, model(), use_totalseg=use_ts,
                          progress=lambda f: progress(0.05 + 0.6 * f, desc="Segmentando…"))
