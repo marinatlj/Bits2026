@@ -90,23 +90,24 @@ Módulo `muscledecode/grading.py`, basado en la rama de Marc (`marc-explainabili
 Además:
 - Solo se usa el interior del músculo.
 - Los músculos con contorno **dudoso** se gradúan con el aviso "grado orientativo"; los "no evaluables" no se gradúan.
-- La serie solo se gradúa si en la imagen la grasa es claramente más brillante que el músculo; el nombre de la secuencia solo genera un aviso.
+- La serie solo se gradúa si es un **T1 espín-eco** y en la imagen la grasa es claramente más brillante que el músculo. Las series de **inversión-recuperación** (TIRM/STIR, etiqueta DICOM `ScanningSequence = IR`) no se gradúan: en imagen de magnitud el músculo parcialmente graso puede pasar por el nulo y verse oscuro, así que la intensidad no ordena los tejidos por su grasa. En nuestra serie DMD TIRM, la gradación contradecía la literatura (0,33, peor que el azar).
 
 **Por qué esta configuración.** Es la única que queda arriba en los dos criterios de validación:
 
 | Configuración | Casos reales: concordancia con la literatura¹ | Referencia PDFF, máscaras manuales² | Referencia PDFF, nuestra segmentación² | Infiltración difusa (manual / auto) |
 |---|---|---|---|---|
-| Marc (P35, 50 %, contorno completo) | 0,69 (0,86 con dudosos) | — | 61 % · kappa 0,79 | — / 44 % |
-| P10, 60 % | 0,62 (0,77 con dudosos) | 87 % · kappa 0,95 | 66 % · kappa 0,84 | 97 % / 54 % |
-| **P20, 50 %, interior + dudosos (actual)** | **0,86** | 83 % · kappa 0,94 | **66 % · ±1 grado 98 % · kappa 0,84** | **97 % / 56 %** |
+| Marc (P35, 50 %, contorno completo) | 0,76 | — | 61 % · kappa 0,79 | — / 44 % |
+| P10, 60 % | 0,68 (0,84 con dudosos) | 87 % · kappa 0,95 | 66 % · kappa 0,84 | 97 % / 54 % |
+| **P20, 50 %, interior + dudosos (actual)** | **0,94** | 83 % · kappa 0,94 | **66 % · ±1 grado 98 % · kappa 0,84** | **97 % / 56 %** |
 
-¹ `tools/grading_patterns.py`. Por cada par (músculo descrito como más afectado, músculo descrito como conservado) en los artículos de `Información/` (patrones extraídos por Marc en `tools/literature_patterns.json`, con fuente y página), cuenta si nuestro % de grasa es mayor en el primero. 0,5 = azar; 7 enfermedades evaluables, 35 pares.
+¹ `tools/grading_patterns.py`. Por cada par (músculo descrito como más afectado, músculo descrito como conservado) en los artículos de `Información/` (patrones extraídos por Marc en `tools/literature_patterns.json`, con fuente y página), cuenta si nuestro % de grasa es mayor en el primero. 0,5 = azar; 6 enfermedades con pares evaluables en T1 espín-eco (col6 0,67; lama2, lmna, ryr1, tpm3 y ttn 1,00), 32 pares. Corrección N4 y referencias locales (40 mm) no cambian la concordancia; las locales mejoran algo la simetría izquierda/derecha (mismo grado 0,76 → 0,80) y quedan como opción (`LOCAL_MM`), sin validar aún frente a PDFF.
 
 ² `tools/grading_bench.py`. MyoSegmenTUM con imagen agua + grasa (parecida a T1). La referencia es el % del volumen con PDFF ≥ 50 %, en adultos reales, infiltración sintética, niños sintéticos e infiltración difusa. La tabla da el grado exacto.
 
 **Casos reales** (`tools/grading_cases.py`, agregados):
 - se gradúa el 84 % de los músculos (726 de 868);
-- izquierda y derecha coinciden dentro de ±1 grado en el 98 % de los 318 pares;
+- izquierda y derecha coinciden dentro de ±1 grado en el 98 % de los pares;
+- revisión en el visor: el ámbar cae siempre dentro del músculo (0 píxeles en grasa subcutánea o hueso, 272 músculos), su número coincide con el % de la tabla, y los músculos descritos como afectados tienen más ámbar que los conservados;
 - tarda menos de 1 s por serie.
 
 **Probado y descartado:** fracción grasa lineal, mezcla de gaussianas, corrección N4, relleno de huecos, expansión del contorno (por envoltura y por probabilidad del modelo).

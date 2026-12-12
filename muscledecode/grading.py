@@ -7,11 +7,12 @@ Built on Marc's grading branch (marc-explainability) and re-validated (see READM
   * per slice: lean L = 20th percentile of the muscle voxels, fat F = 80th percentile of the
     subcutaneous rim; fatty if I >= L + 0.5 (F - L); range with 0.4 / 0.6
   * chosen because it is the only configuration on top of both checks: literature-pattern
-    concordance on the real cases (tools/grading_patterns.py, 0.86) and Dixon-PDFF reference
+    concordance on the real cases (tools/grading_patterns.py, 0.94) and Dixon-PDFF reference
     on public data (tools/grading_bench.py, +-1 grade 98 %, weighted kappa 0.84 end-to-end),
     and it does not collapse in diffuse disease as the original 35th-percentile reference did
   * 'dudoso' contours are graded but flagged as orientative; 'no evaluable' ones are not
-  * the series is graded only if subcutaneous fat is clearly brighter than muscle in the image
+  * the series is graded only if it is spin-echo T1 (inversion recovery is refused: magnitude IR does
+    not order tissues by fat) and subcutaneous fat is clearly brighter than muscle in the image
 """
 from __future__ import annotations
 
@@ -32,6 +33,8 @@ LEAN_PERCENTILE = 20           # lean reference: darker (residual healthy) muscl
 CUT, CUT_RANGE = 0.5, (0.4, 0.6)
 USE_INTERIOR = True
 ONLY_IDENTIFIED = False        # also grade 'dudoso' contours (flagged as orientative): better pattern concordance
+LOCAL_MM = 0                   # >0: lean/fat references from muscle and subcutaneous fat within this distance
+                               # of the muscle (compensates coil-sensitivity / bias-field gradients)
 MIN_SLICE_COVERAGE = 0.70      # graded voxels / voxels of the muscle in its slices
 MIN_SLICES = 2
 MIN_FAT_MUSCLE_RATIO = 1.3     # subcutaneous fat must be clearly brighter than muscle (T1 without fat-sat)
@@ -78,8 +81,18 @@ def grade_findings(vol: Volume, seg: dict, findings: list[dict], missing: list[d
     for m in missing:
         m["fat"] = _unassessable("músculo no detectado")
 
+    # inversion recovery (TIRM/STIR...): magnitude images do not order tissues by fat content
+    # (partially fatty muscle can pass through the null and look dark), so the T1 rule does not apply
+    name = " ".join(str(vol.meta.get(k, "")) for k in ("series_description", "protocol_name")).lower()
+    if "IR" in vol.meta.get("scanning_sequence", []) or re.search(r"\b(tirm|stir|psir)\b", name):
+        why = ("secuencia de inversión-recuperación (" + (vol.meta.get("series_description") or "IR") + "): "
+               "la intensidad no aumenta de forma fiable con la grasa, se necesita un T1 espín-eco sin supresión grasa")
+        for f in eligible.values():
+            f["fat"] = _unassessable(why)
+        return {"scale": SCALE, "fat_muscle_ratio": None, "series_gradable": False, "reason": why}
+
     # per-slice calibration with the reliable voxels of the graded muscles
-    calib, ratios = {}, []
+    calib, ratios, local_src = {}, [], {}
     by_slice = defaultdict(list)
     for lab_v, f in eligible.items():
         for k in f["slices"]:
@@ -88,8 +101,10 @@ def grade_findings(vol: Volume, seg: dict, findings: list[dict], missing: list[d
         pool = np.isin(labels[k], vals) & (conf[k] >= CONF_OK) & (agree[k].astype(np.float32) >= TTA_OK)
         ref = fq.references(vol.data[k], labels[k], pool, spacing_yx, lean=f"pct{LEAN_PERCENTILE}", fat_pct=80)
         if ref is not None:
-            L, F, _ = ref
+            L, F, rim = ref
             calib[k] = (L, F)
+            if LOCAL_MM:
+                local_src[k] = (pool, rim)
             ratios.append(F / max(L, 1e-6))
     contrast = float(np.median(ratios)) if ratios else None
     if contrast is None or contrast < MIN_FAT_MUSCLE_RATIO:
@@ -110,6 +125,8 @@ def grade_findings(vol: Volume, seg: dict, findings: list[dict], missing: list[d
             if ONLY_IDENTIFIED and (conf[k][mask].mean() < CONF_OK or agree[k][mask].astype(np.float32).mean() < TTA_OK):
                 continue  # an uncertain piece must not set the grade
             L, F = calib[k]
+            if LOCAL_MM and k in local_src:
+                L, F = _local_refs(vol.data[k], mask, *local_src[k], spacing_yx, L, F)
             vals = vol.data[k][interior(mask) if USE_INTERIOR else mask]
             vals = vals[np.isfinite(vals)]
             if vals.size < 10:
@@ -122,9 +139,8 @@ def grade_findings(vol: Volume, seg: dict, findings: list[dict], missing: list[d
         f["fat"] = _estimate(rows, expected)
         if f["status"] != "identificado" and f["fat"]["grade"] is not None:
             f["fat"]["flags"].insert(0, "grado orientativo: contorno dudoso (" + "; ".join(f["reasons"][:1]) + ")")
-    name = " ".join(str(vol.meta.get(k, "")) for k in ("series_description", "protocol_name")).lower()
     warning = None
-    if re.search(r"\b(stir|tirm|spair|spir|fatsat|fat[ _-]?sat|dixon|t2)\b", name):
+    if re.search(r"\b(spair|spir|fatsat|fat[ _-]?sat|dixon|t2)\b", name):
         warning = (f"el nombre de la serie ('{vol.meta.get('series_description', '')}') sugiere supresión grasa o "
                    f"no-T1; en la imagen la grasa sí es más brillante que el músculo (cociente {contrast:.2f}), "
                    "así que se gradúa, pero conviene confirmarlo con el radiólogo")
@@ -133,6 +149,15 @@ def grade_findings(vol: Volume, seg: dict, findings: list[dict], missing: list[d
             "method": f"en cada corte, músculo sano = percentil {LEAN_PERCENTILE} del músculo y grasa = grasa subcutánea; "
                       f"un vóxel es graso si supera el {int(CUT * 100)} % del camino músculo→grasa; interior del músculo; "
                       f"grado 0 ≤ {PRESERVED_MAX_PCT:.0f} %, 1 < 30 %, 2 ≤ 60 %, 3 < 95 %, 4 ≥ 95 %"}
+
+
+def _local_refs(image, mask, pool, rim, spacing_yx, L, F, min_px=60):
+    """Lean/fat references from tissue near the muscle; fall back to the slice values if too few pixels."""
+    near = ndimage.distance_transform_edt(~mask, sampling=spacing_yx) <= LOCAL_MM
+    lv, fv = image[near & pool], image[near & rim]
+    Ll = float(np.percentile(lv, LEAN_PERCENTILE)) if lv.size >= min_px else L
+    Fl = float(np.percentile(fv, 80)) if fv.size >= min_px else F
+    return (Ll, Fl) if Fl - Ll > 0.5 * (F - L) else (L, F)
 
 
 def _estimate(rows, expected):

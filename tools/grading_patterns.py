@@ -24,25 +24,36 @@ from muscledecode.io_dicom import find_series, read_series  # noqa: E402
 from muscledecode.pipeline import analyse_volume  # noqa: E402
 from muscledecode.segment import MuscleMapSegmenter  # noqa: E402
 
-# name: (lean percentile, cut, interior, only identified)
+# name: (lean percentile, cut, interior, only identified, local refs mm, N4)
 CONFIGS = {
-    "marc (P35, 50 %, contorno)": (35, 0.5, False, True),
-    "marc + dudosos": (35, 0.5, False, False),
-    "P35, 50 %, interior + dudosos": (35, 0.5, True, False),
-    "P20, 50 %, interior": (20, 0.5, True, True),
-    "P20, 50 %, interior + dudosos": (20, 0.5, True, False),
-    "P25, 50 %, interior + dudosos": (25, 0.5, True, False),
-    "P10, 60 %, interior": (10, 0.6, True, True),
-    "P10, 60 %, interior + dudosos": (10, 0.6, True, False),
+    "marc (P35, 50 %, contorno)": (35, 0.5, False, True, 0, False),
+    "ACTUAL (P20, 50 %, interior, dudosos)": (20, 0.5, True, False, 0, False),
+    "actual + N4": (20, 0.5, True, False, 0, True),
+    "actual + referencias locales 40 mm": (20, 0.5, True, False, 40, False),
 }
 PATTERNS = {p["code"].lower(): p for p in json.load(open(os.path.join(os.path.dirname(__file__), "literature_patterns.json"),
                                                          encoding="utf8"))}
 
 
-def configure(lean, cut, use_interior, only_identified):
+def configure(lean, cut, use_interior, only_identified, local_mm=0, _n4=False):
     grading.LEAN_PERCENTILE, grading.CUT = lean, cut
     grading.CUT_RANGE = (round(cut - 0.1, 2), round(cut + 0.1, 2))
     grading.USE_INTERIOR, grading.ONLY_IDENTIFIED = use_interior, only_identified
+    grading.LOCAL_MM = local_mm
+
+
+def n4_volume(v):
+    """Copy of the volume with N4 bias-field correction (SimpleITK, body mask, shrink 4), in memory."""
+    import SimpleITK as sitk
+    from muscledecode import fatquant as fq
+    img = v.data.astype(np.float32)
+    im = sitk.GetImageFromArray(img); im.SetSpacing((float(v.spacing[0]), float(v.spacing[1]), float(v.spacing[2])))
+    mask = sitk.GetImageFromArray(np.stack([fq.body_mask(x) for x in img]).astype(np.uint8)); mask.CopyInformation(im)
+    f = sitk.N4BiasFieldCorrectionImageFilter(); f.SetMaximumNumberOfIterations([30, 20])
+    f.Execute(sitk.Shrink(im, [4, 4, 1]), sitk.Shrink(mask, [4, 4, 1]))
+    field = sitk.GetArrayFromImage(f.GetLogBiasFieldAsImage(im))
+    out = copy.copy(v); out.data = (img / np.exp(field)).astype(np.float32)
+    return out
 
 
 def concordance(pct_by_anatomy, pattern):
@@ -62,10 +73,11 @@ def main(root):
         case = os.path.relpath(s, root).replace("\\", "/").split("/")[0].lower()
         v = read_series(s)
         base = analyse_volume(v, seg, use_totalseg=False, grade=False)
+        vn4 = n4_volume(v) if any(c[5] for c in CONFIGS.values()) else None
         for name, cfg in CONFIGS.items():
             configure(*cfg)
             findings = copy.deepcopy(base["findings"])
-            grading.grade_findings(v, base["seg"], findings, [], seg.table)
+            grading.grade_findings(vn4 if cfg[5] else v, base["seg"], findings, [], seg.table)
             graded = {f["label"]: f for f in findings if not f["is_bone"] and f["fat"]["grade"] is not None}
             for f in graded.values():
                 per_case[case][name][f["anatomy"]].append(f["fat"]["pct"])
@@ -75,8 +87,8 @@ def main(root):
                     o = graded[mv]["fat"]
                     lr[name].append((f["fat"]["grade"], o["grade"], f["fat"]["pct"], o["pct"]))
         print(f"# {case}: {os.path.basename(s)} procesada", file=sys.stderr, flush=True)
-        del base, v
-    configure(10, 0.6, True, True)
+        del base, v, vn4
+    configure(20, 0.5, True, False)
     print(f"{'configuración':<44}" + "".join(f"{c:>7}" for c in sorted(per_case)) + f"{'MEDIA':>8}{'pares':>7}")
     for name in CONFIGS:
         vals, npairs, cells = [], 0, []

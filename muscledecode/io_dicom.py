@@ -121,7 +121,9 @@ def read_series(path: str) -> Volume:
     try:  # header-only read of the first file for descriptive tags
         import pydicom
         ds = pydicom.dcmread(files[0], stop_before_pixels=True)
+        seq = getattr(ds, "ScanningSequence", "")
         meta.update(series_description=str(getattr(ds, "SeriesDescription", "")),
+                    scanning_sequence=[str(x) for x in seq] if isinstance(seq, (list, pydicom.multival.MultiValue)) else [str(seq)],
                     age=str(getattr(ds, "PatientAge", "")), sex=str(getattr(ds, "PatientSex", "")))
     except Exception:
         pass

@@ -66,6 +66,13 @@ class GradingTest(unittest.TestCase):
         self.assertIsNone(fat[1]["grade"])
         self.assertIn("supresión grasa", fat[1]["reason"])
 
+    def test_inversion_recovery_series_is_not_gradable(self):
+        vol, seg, findings = make(0.3, 0.0)
+        vol.meta["scanning_sequence"] = ["SE", "IR"]
+        summary = grading.grade_findings(vol, seg, findings, [])
+        self.assertFalse(summary["series_gradable"])
+        self.assertIn("inversión-recuperación", findings[0]["fat"]["reason"])
+
     def test_doubtful_muscle_is_graded_as_orientative(self):
         vol, seg, findings = make(0.3, 0.0)
         findings[0]["status"], findings[0]["reasons"] = "dudoso", ["confianza media 0.55 < 0.6"]

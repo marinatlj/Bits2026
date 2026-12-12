@@ -224,6 +224,15 @@ def on_select(res, evt: gr.SelectData):
     return gr.update(), gr.update()
 
 
+def on_pick(res, label):
+    """Muscle chosen in the highlight list: go to its representative slice (as a table click does)."""
+    f = next((f for f in (res or {}).get("findings", []) if f["label"] == label), None)
+    if f is None:
+        return gr.update()
+    k = (f.get("fat") or {}).get("evidence_slice")
+    return gr.update(value=k if k is not None else f["best_slice"])
+
+
 _CLEAR_JS = """() => { Object.keys(localStorage).filter(k => k.startsWith('gradio:')).forEach(k => localStorage.removeItem(k)); }"""
 
 with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as demo:
@@ -263,6 +272,7 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
     for c in (k, show_grid, grid_n, highlight, show_unc, contours):
         c.change(draw, [state, k, show_grid, grid_n, highlight, show_unc, contours], [view, grid_html, grid_df])
     table.select(on_select, state, [k, highlight])
+    highlight.input(on_pick, [state, highlight], k)  # user's choice only (not the programmatic update above)
 
 if __name__ == "__main__":
     # run_history=False: Gradio 6 otherwise stores every run (incl. rendered slices) in the
