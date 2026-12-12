@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 setlocal
-set "MD_CASES=%CD%\Muscle_Decode\casos"
+if not defined MD_CASES set "MD_CASES=%CD%\Muscle_Decode\casos"
 set "MD_HOST=127.0.0.1"
 set "MD_PORT=7870"
 set "TOTALSEG_HOME_DIR=%CD%\models\totalseg"

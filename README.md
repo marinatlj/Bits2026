@@ -1,6 +1,62 @@
 # MuscleDecode — prototipo (identificar músculos y delimitar contornos)
 
-## Demo en otro portátil
+## Instalación completa para analizar RM en local
+
+Selecciona `marc-explainability` y usa Python **3.11 de 64 bits**.
+En Windows guarda el proyecto en una ruta corta fuera de OneDrive, por ejemplo
+`C:\Git\Bits2026`. La primera instalación requiere internet y varios GB libres.
+
+1. Abre **Instalar-local.cmd**. Crea el entorno `third_party/joel`, instala las
+   dependencias y verifica MuscleMap v1.4 y TotalSegmentator MR rápido (852).
+   No necesitas descargar manualmente los pesos ni clonar MuscleMap.
+2. Una vez que termine, desconecta la red para trabajar con datos reales.
+   Abre **Joel-local.cmd** y entra en [el visor](http://127.0.0.1:7870).
+3. En **Carpeta de casos** escribe la ruta absoluta de la carpeta local autorizada,
+   selecciona una serie y pulsa **Analizar**. La T1 debe ser axial y sin supresión grasa.
+   El análisis funciona en CPU, aunque puede tardar varios minutos.
+   Para comprobar la instalación sin pacientes elige **Fantoma sintético** y **Analizar**.
+
+Los casos se obtienen por separado a través de los organizadores. No se descargan
+ni se copian desde este repositorio. Usa un equipo y carpeta autorizados y fuera de
+directorios sincronizados. Deja la verificación con TotalSegmentator desmarcada en
+casos reales salvo que sus temporales estén en memoria y el entorno esté autorizado.
+El instalador solo accede a dependencias, pesos públicos y una prueba sintética.
+
+**Opciones de PowerShell**
+
+```powershell
+.\Instalar-local.cmd --device cpu
+.\Instalar-local.cmd --device cuda
+.\Instalar-local.cmd --check --smoke
+```
+
+Ejecuta solo la opción que necesites. Por defecto se elige CUDA 12.1 si se detecta
+NVIDIA con `nvidia-smi`. Si el controlador no es compatible usa `--device cpu`.
+`--check` comprueba la instalación sin descargar archivos y `--smoke` añade una
+inferencia sintética con ambos modelos. Puedes repetir la instalación. Los pesos
+verificados se reutilizan. Para fijar una ruta local sin modificar el código:
+
+```powershell
+$env:MD_CASES = 'D:\DatosLocales\casos'
+.\Joel-local.cmd
+```
+
+**Linux o macOS** (instalador sin probar en estos sistemas)
+
+```bash
+python3.11 tools/install_local.py
+export PYTHONPATH="$PWD/tools/offline" MD_HOST=127.0.0.1 MD_PORT=7870 MD_BATCH=1
+export GRADIO_SHARE=False HF_HUB_OFFLINE=1 TOTALSEG_HOME_DIR="$PWD/models/totalseg"
+third_party/joel/bin/python -B app.py
+```
+
+El instalador descarga los pesos públicos de [Zenodo](https://zenodo.org/records/21929873)
+y [TotalSegmentator](https://github.com/wasserth/TotalSegmentator/releases/tag/v2.5.0-weights).
+Verifica sus sumas SHA-256 antes de instalarlos en directorios excluidos de Git.
+Los artículos, la validación Dixon de adultos y los adaptadores de entrenamiento
+no son necesarios para la inferencia.
+
+## Demo ligera sin pesos (alternativa)
 
 Selecciona la rama `marc-explainability` y abre una terminal en la raíz.
 Instala Python 3.11 de 64 bits. La primera instalación requiere conexión.
@@ -70,33 +126,6 @@ incluida en `tools/offline/sitecustomize.py` y lotes de un corte. Si falta ese e
 
 Consulta [Patrones e infiltración](PATRONES.md) para interpretar el grado T1
 exploratorio, las referencias Dixon y las comparaciones de señal por lado.
-
-## Instalación completa para inferencia
-
-En Windows con GPU NVIDIA compatible, tras crear `.venv` como arriba y con Git instalado:
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121
-git clone --depth 1 https://github.com/MuscleMap/MuscleMap third_party/MuscleMap
-.\.venv\Scripts\python.exe -m pip install "setuptools<81" -r requirements.txt -e third_party/MuscleMap
-.\.venv\Scripts\python.exe -c "from scripts.mm_util import ensure_model_downloaded as d; d('wholebody','1.4')"
-.\Joel-local.cmd
-```
-
-En CPU sustituye `cu121` por `cpu`. Deja TotalSegmentator desmarcado si no has
-preparado sus pesos por separado. Prepara las dependencias antes de abrir datos reales.
-
-En Linux con CUDA, prepara el entorno antes de trabajar sin conexión.
-
-```bash
-python3.11 -m venv .venv && . .venv/bin/activate
-pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121
-git clone --depth 1 https://github.com/MuscleMap/MuscleMap third_party/MuscleMap && pip install -e third_party/MuscleMap
-pip install TotalSegmentator SimpleITK pydicom gradio numpy==1.24.4
-python -c "from scripts.mm_util import ensure_model_downloaded as d; d('wholebody')"     # pesos MuscleMap v1.4
-TOTALSEG_HOME_DIR=$PWD/models/totalseg totalseg_download_weights -t total_mr               # pesos TotalSegmentator MR
-```
-Después, copiar `third_party/` y `models/` al servidor, que no tiene conexión. MuscleMap usa su caché local si no hay internet.
 
 ## Adaptador LoRA (MareNostrum)
 - `train_adapter.py` envuelve las convoluciones del UNet con adaptadores LoRA. La base queda congelada y la parte añadida empieza inicializada a cero.

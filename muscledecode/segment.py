@@ -216,6 +216,8 @@ def totalseg_crosscheck(vol: Volume, device: str = "gpu", fast: bool = True, sca
             aff = nimg.affine.copy()
             aff[:3, :2] *= scale
             nimg = type(nimg)(np.asarray(nimg.dataobj), aff)
+        if device == "gpu" and not torch.cuda.is_available():
+            device = "cpu"
         img = totalsegmentator(nimg, None, task="total_mr", fast=fast, quiet=True,
                                device=device, ml=True, skip_saving=True)
         arr = np.asarray(img.dataobj).astype(np.int16).transpose(2, 1, 0)
