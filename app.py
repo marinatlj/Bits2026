@@ -72,7 +72,7 @@ def findings_df(res):
     return pd.DataFrame(rows)
 
 
-def run(root, series, use_ts, progress=gr.Progress()):
+def run(root, series, use_ts, use_clean=True, progress=gr.Progress()):
     if not series:
         raise gr.Error("Elige una serie")
     ref = None
@@ -88,12 +88,14 @@ def run(root, series, use_ts, progress=gr.Progress()):
                     pd.DataFrame(), gr.update(maximum=1, value=0),
                     gr.update(choices=[("(ninguno)", -1)], value=-1), "", "", pd.DataFrame())
     progress(0.05, desc="Segmentando (MuscleMap, multiescala + espejo)…")
-    res = analyse_volume(vol, model(), use_totalseg=use_ts,
+    res = analyse_volume(vol, model(), use_totalseg=use_ts, clean=use_clean,
                          progress=lambda f: progress(0.05 + 0.6 * f, desc="Segmentando…"))
     res["numbers"] = {f["label"]: i for i, f in enumerate([f for f in res["findings"] if not f["is_bone"]], start=1)}
     df = findings_df(res)
     st = res["seg"].get("scale_table") or []
-    scales_md = "\n".join(f"| {r['scale']} | {r['coverage']} | {r['confidence']} | {r['n_labels']} | {r['score']} |" for r in st)
+    scales_md = "\n".join(
+        f"| {'**' + str(r['scale']) + ' ◀**' if r.get('chosen') else r['scale']} | {r['coverage']} | {r['confidence']} | "
+        f"{r['n_labels']} | {r['score']} | {'sí' if r.get('within_plateau') else ''} |" for r in st)
     s = res["summary"]
     prov = res["provenance"]
     md = (f"### Resumen — {series}\n"
@@ -103,7 +105,16 @@ def run(root, series, use_ts, progress=gr.Progress()):
           f"- Lateralidad coherente: {s['side_check_pass_rate']} · acuerdo ensemble medio: {s['mean_tta_agreement']} · confianza media: {s['mean_confidence']} · Dice medio vs TotalSegmentator: {s['totalseg_mean_dice']}\n\n"
           f"**Trazabilidad** — modelo: {prov['segmentation_model']}; verificación cruzada: {prov['cross_check']}; ensemble: {prov['tta']}; "
           f"dispositivo {prov['device']}; tiempos {prov['seconds']}; umbrales {prov['thresholds']}\n\n"
-          f"**Elección de escala (adaptación al tamaño del niño)**\n\n| escala | cobertura | confianza | nº etiquetas | puntuación |\n|---|---|---|---|---|\n{scales_md}\n")
+          + (f"**Limpieza anatómica** — {prov['cleanup']['stray_pieces_reassigned']} trozos sueltos reasignados al músculo que los rodea "
+             f"o eliminados ({prov['cleanup']['voxel_fraction'] * 100:.2f} % de los vóxeles etiquetados)\n\n"
+             if isinstance(prov.get("cleanup"), dict) else "**Limpieza anatómica** — desactivada\n\n")
+          + f""
+          f"**Elección de escala (adaptación al tamaño del niño)** — "
+          + ("se elige la ampliación con mayor puntuación (cobertura × confianza)"
+             if model().SCALE_RULE == "argmax" else
+             f"se elige la MAYOR ampliación cuya puntuación (cobertura × confianza) es ≥ {int(model().PLATEAU_P * 100)} % de la mejor")
+          + "; en meseta = escalas con ≥ " + f"{int(model().PLATEAU_P * 100)} % de la mejor puntuación\n\n"
+          f"| escala | cobertura | confianza | nº etiquetas | puntuación | en meseta |\n|---|---|---|---|---|---|\n{scales_md}\n")
     warns = vol.meta.get("warnings", [])
     if warns:
         md += "\n**⚠️ Avisos de la serie**\n" + "\n".join(f"- {w}" for w in warns) + "\n"
@@ -182,6 +193,7 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
         series = gr.Dropdown(label="Serie", choices=_init, value=_init[1] if len(_init) > 1 else SYNTH,
                              allow_custom_value=True, scale=3)
         use_ts = gr.Checkbox(value=True, label="Verificación cruzada con TotalSegmentator", scale=1)
+        use_clean = gr.Checkbox(value=True, label="Limpieza anatómica (un trozo por músculo y corte)", scale=1)
         go = gr.Button("Analizar", variant="primary", scale=1)
     summary = gr.Markdown()
     with gr.Row():
@@ -204,7 +216,7 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
 
     root.change(list_series, root, series)
     demo.load(list_series, root, series)
-    go.click(run, [root, series, use_ts], [state, summary, table, k, highlight, view, grid_html, grid_df])
+    go.click(run, [root, series, use_ts, use_clean], [state, summary, table, k, highlight, view, grid_html, grid_df])
     for c in (k, show_grid, grid_n, highlight, show_unc, contours):
         c.change(draw, [state, k, show_grid, grid_n, highlight, show_unc, contours], [view, grid_html, grid_df])
     table.select(on_select, state, [k, highlight])

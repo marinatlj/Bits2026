@@ -4,14 +4,19 @@ from __future__ import annotations
 import time
 
 from . import analysis
+from .cleanup import clean_labels
 from .io_dicom import Volume, read_series
 from .segment import MuscleMapSegmenter, totalseg_crosscheck
 
 
 def analyse_volume(vol: Volume, seg_model: MuscleMapSegmenter, use_totalseg: bool = True,
-                   tta: bool = True, progress=None, ts_result=None) -> dict:
+                   tta: bool = True, progress=None, ts_result=None, clean: bool = True) -> dict:
     t0 = time.perf_counter()
     seg = seg_model.segment(vol, tta=tta, progress=progress)
+    cleanup_info = None
+    if clean:  # anatomical clean-up: one continuous piece per muscle and slice
+        seg["labels_raw"] = seg["labels"]
+        seg["labels"], cleanup_info = clean_labels(seg["labels"])
     t1 = time.perf_counter()
     if ts_result is not None:  # reuse an earlier TotalSegmentator run (e.g. base vs adapter)
         ts = ts_result
@@ -31,6 +36,8 @@ def analyse_volume(vol: Volume, seg_model: MuscleMapSegmenter, use_totalseg: boo
             "segmentation_model": f"MuscleMap whole-body {seg_model.model_file} v{seg_model.version} (MIT)",
             "cross_check": "TotalSegmentator total_mr (Apache-2.0)" if ts else "none",
             "tta": "multi-scale " + str(seg.get("scales")) + (" + left/right flip" if tta else ""),
+            "scale_rule": seg_model.SCALE_RULE,
+            "cleanup": cleanup_info or "off",
             "device": str(seg_model.device),
             "seconds": {"musclemap": round(t1 - t0, 1), "totalseg": round(t2 - t1, 1)},
             "thresholds": {"min_area_mm2": analysis.MIN_AREA_MM2, "conf_ok": analysis.CONF_OK,

@@ -51,6 +51,31 @@ Sin referencia experta no se puede demostrar que mejore. Solo se puede medir si 
 - **Fantoma sintético** (`muscledecode/phantom.py`): muslos inventados generados en memoria, con referencia y un salto de 12 mm. Es la opción "★ Fantoma sintético" del visor, para demos públicas sin datos de pacientes. Su anatomía es muy simplificada, así que no sirve como medida de precisión.
 - **Benchmark frente a referencia humana** (`tools/eval_myosegmentum.py`): Dice frente a las máscaras manuales de [MyoSegmenTUM](https://osf.io/svwa7/) (cuádriceps, isquiotibiales, grácil y sartorio, por lado). Lee los zips directamente. Resultado del modelo base: Dice ≈ 0,79 en 2 sujetos (0,83 en el paciente neuromuscular P001).
 
+## Niños sintéticos: validación de la adaptación de escala frente a referencia manual
+Los modelos y los datos etiquetados disponibles son de adultos. Por eso se transforman adultos de MyoSegmenTUM con segmentación manual en **"niños sintéticos"**:
+- se reduce el tamaño de imagen y máscaras por un factor medido en nuestros casos (muslo de 0,37–0,70 veces el adulto);
+- opcionalmente se usa contraste parecido a T1 (agua + grasa);
+- opcionalmente se simula infiltración grasa.
+
+El script es `tools/synthetic_children.py`, que se ejecuta en MareNostrum con `slurm/synthetic_children.sh`.
+
+| Factor de tamaño | Escala fija 1:1 | Escala automática |
+|---|---|---|
+| 1,0 (adulto) | 0,79 | 0,79–0,80 |
+| 0,5 | 0,44 | 0,74 |
+| 0,4 (≈ ryr1/tpm3) | **0,01** | **0,76** |
+
+Sin adaptación, el modelo falla por completo en niños pequeños.
+
+**Regla de elección de escala** (`tools/scale_study.py`, `tools/scale_rules.py`, `tools/compare_scale_rules.py`, `tools/robust_report.py`):
+- Una variante "meseta" (la mayor ampliación con ≥ p de la mejor puntuación) mejora en los sintéticos: 0,736 → 0,750 con p = 0,95.
+- En los casos reales no mejora los indicadores anatómicos y con p ≤ 0,90 los empeora.
+- **Por defecto se mantiene la regla de máxima puntuación** (`SCALE_RULE = "argmax"`). La meseta queda como opción.
+
+**Limpieza anatómica** (`muscledecode/cleanup.py`, activada por defecto): en cada corte, cada músculo se queda con su pieza principal, y los trozos sueltos pasan al músculo que los rodea o se eliminan. La validación (`tools/validate_cleanup.py`) da:
+- Dice frente a referencia manual sin cambios (0,7476 → 0,7476);
+- fragmentación en los casos reales de 1,107 a 1,018, menor en las 20 series.
+
 ## Validación dejando un caso fuera (MareNostrum)
 `loco.py` entrena el adaptador con 9 casos y evalúa el modelo base y el modelo con LoRA en el 10.º. Se ejecutan 10 casos × 4 configuraciones como job array (`slurm/loco_array.sh`), y `loco_report.py` resume los resultados. Ver [slurm/README_marenostrum.md](slurm/README_marenostrum.md).
 
