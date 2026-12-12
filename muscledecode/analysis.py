@@ -155,7 +155,7 @@ def _status(f: dict):
     if f["fov_edge_fraction"] > BORDER_FRAC:
         return "no evaluable", reasons + ["cortado por el borde del campo de visión"]
     if not reasons:
-        return "identificado", ["confianza, acuerdo espejo y controles anatómicos correctos"]
+        return "identificado", ["Los controles disponibles superan los umbrales de identificación"]
     return "dudoso", reasons
 
 
@@ -175,8 +175,7 @@ def missing_expected(findings: list[dict], regions: list[dict], table: LabelTabl
                     out.append({"anatomy": a, "side": side,
                                 "name_es": table.name_es(table.values_for(a, side)[0]),
                                 "region": reg, "status": "no evaluable",
-                                "reasons": [f"esperado en {REGION_ES[reg]} (cortes {covered[reg][0]}–{covered[reg][-1]}) pero no detectado: "
-                                            "posible infiltración grasa intensa, atrofia o fallo del modelo"]})
+                                "reasons": [f"esperado en {REGION_ES[reg]} (cortes {covered[reg][0]}–{covered[reg][-1]}) sin detección suficiente"]})
     return out
 
 

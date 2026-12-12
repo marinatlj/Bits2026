@@ -23,12 +23,12 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from muscledecode import analysis  # noqa: E402
+from muscledecode import analysis, explainability  # noqa: E402
 from muscledecode.io_dicom import find_series, read_series  # noqa: E402
 from muscledecode.labels import REGION_ES  # noqa: E402
-from muscledecode.pipeline import analyse_volume  # noqa: E402
+from muscledecode.example import example  # noqa: E402
 from muscledecode.render import label_color, render_slice  # noqa: E402
-from muscledecode.segment import MuscleMapSegmenter  # noqa: E402
+
 
 DEFAULT_ROOT = os.environ.get("MD_CASES", os.path.join("Muscle Decode", "casos"))
 MODEL = None
@@ -37,6 +37,7 @@ MODEL = None
 def model():
     global MODEL
     if MODEL is None:
+        from muscledecode.segment import MuscleMapSegmenter
         MODEL = MuscleMapSegmenter()
     return MODEL
 
@@ -73,12 +74,12 @@ def findings_df(res):
 def run(root, series, use_ts, progress=gr.Progress()):
     if not series:
         raise gr.Error("Elige una serie")
+    from muscledecode.pipeline import analyse_volume
     vol = read_series(os.path.join(root, series))
     progress(0.05, desc="Segmentando (MuscleMap, multiescala + espejo)…")
     res = analyse_volume(vol, model(), use_totalseg=use_ts,
                          progress=lambda f: progress(0.05 + 0.6 * f, desc="Segmentando…"))
-    res["numbers"] = {f["label"]: i for i, f in enumerate([f for f in res["findings"] if not f["is_bone"]], start=1)}
-    df = findings_df(res)
+    res["table"] = model().table
     st = res["seg"].get("scale_table") or []
     scales_md = "\n".join(f"| {r['scale']} | {r['coverage']} | {r['confidence']} | {r['n_labels']} | {r['score']} |" for r in st)
     s = res["summary"]
@@ -91,29 +92,45 @@ def run(root, series, use_ts, progress=gr.Progress()):
           f"**Trazabilidad** — modelo: {prov['segmentation_model']}; verificación cruzada: {prov['cross_check']}; ensemble: {prov['tta']}; "
           f"dispositivo {prov['device']}; tiempos {prov['seconds']}; umbrales {prov['thresholds']}\n\n"
           f"**Elección de escala (adaptación al tamaño del niño)**\n\n| escala | cobertura | confianza | nº etiquetas | puntuación |\n|---|---|---|---|---|\n{scales_md}\n")
+    return present(res, md)
+
+
+def run_example():
+    return present(example(), "### Ejemplo sintético · máscaras y mediciones simuladas")
+
+
+def present(res, md):
+    vol = res["volume"]
+    res["profiles"] = explainability.build_profiles(res)
+    res["numbers"] = {f["label"]: i for i, f in enumerate([f for f in res["findings"] if not f["is_bone"]], start=1)}
+    df = findings_df(res)
     choices = [("(ninguno)", -1)] + [(f"{res['numbers'][f['label']]}. {f['name_es']}", f["label"])
                                      for f in res["findings"] if not f["is_bone"]]
-    k = vol.n_slices // 2
+    muscles = [f for f in res["findings"] if not f["is_bone"]]
+    selected = next((f for f in muscles if f["status"] == "dudoso"), muscles[0] if muscles else None)
+    label = selected["label"] if selected else -1
+    k = selected["best_slice"] if selected else vol.n_slices // 2
     return (res, md, df.drop(columns=["_label"], errors="ignore"),
-            gr.update(maximum=vol.n_slices - 1, value=k), gr.update(choices=choices, value=-1),
-            *draw(res, k, False, 8, -1, False, True))
+            gr.update(maximum=vol.n_slices - 1, value=k), gr.update(choices=choices, value=label),
+            *draw(res, k, False, 8, label, False, True), explainability.report(res))
 
 
 def draw(res, k, show_grid, grid_n, highlight, show_unc, contours):
     if not res:
-        return "", "", pd.DataFrame()
+        return "", "", pd.DataFrame(), ""
     vol, seg = res["volume"], res["seg"]
-    k = int(k)
+    table = res["table"]
+    k = max(0, min(int(k), vol.n_slices - 1))
     lab, conf, agr = seg["labels"][k], seg["confidence"][k], seg["tta_agree"][k]
-    cells = analysis.grid_cells(lab, conf, agr, int(grid_n), model().table) if show_grid else []
+    cells = analysis.grid_cells(lab, conf, agr, int(grid_n), table) if show_grid else []
     hl = None if highlight in (None, -1) else int(highlight)
-    uri = render_slice(vol.data[k], lab, model().table, numbers=res["numbers"], highlight=hl,
+    uri = render_slice(vol.data[k], lab, table, numbers=res["numbers"], highlight=hl,
                        grid_n=int(grid_n) if show_grid else 0, grid_cells=cells, contours=contours,
                        uncertain2d=(agr.astype(np.float32) < analysis.TTA_OK) if show_unc else None)
     r = res["regions"][k]
     legend = " ".join(
         f"<span style='display:inline-block;margin:2px 6px;'><span style='background:rgb{label_color(v)};"
-        f"display:inline-block;width:10px;height:10px;'></span> {n}. {model().table.name_es(v)}</span>"
+        f"display:inline-block;width:10px;height:10px;'></span> {n}. {table.name_es(v)}</span>"
         for v, n in res["numbers"].items() if (lab == v).any())
     html = (f"<div><b>Corte {k}</b> · z = {r['z_mm']} mm · región: <b>{r['region_es']}</b> "
             f"(áreas muscular por región mm²: {r['scores_mm2']})</div>"
@@ -124,7 +141,7 @@ def draw(res, k, show_grid, grid_n, highlight, show_unc, contours):
     cdf = pd.DataFrame(cells).drop(columns=["row", "col", "label"], errors="ignore") if cells else pd.DataFrame()
     cdf = cdf.rename(columns={"cell": "celda", "name_es": "músculo dominante", "fraction": "fracción celda",
                               "n_labels": "nº etiquetas", "confidence": "confianza", "tta_agreement": "acuerdo"})
-    return html, cdf.to_html(index=False) if len(cdf) else "", cdf
+    return html, cdf.to_html(index=False) if len(cdf) else "", cdf, explainability.evidence(res, hl, k)
 
 
 def on_select(res, evt: gr.SelectData):
@@ -135,7 +152,43 @@ def on_select(res, evt: gr.SelectData):
     if row < len(muscles):
         f = muscles[row]
         return gr.update(value=f["best_slice"]), gr.update(value=f["label"])
-    return gr.update(), gr.update()
+    missing = res["missing"][row - len(muscles)]
+    region = [r["slice"] for r in res["regions"] if r["region"] == missing["region"]]
+    return gr.update(value=region[len(region)//2]), gr.update(value=-1)
+
+
+def jump_to_evidence(res, target):
+    if not res or not target:
+        return gr.update(), gr.update()
+    label, index = map(int, target.split(",")[:2])
+    if (label != -1 and label not in res["numbers"]) or not 0 <= index < res["volume"].n_slices:
+        return gr.update(), gr.update()
+    return gr.update(value=index), gr.update(value=label)
+
+
+_CSS = """
+#md-target {display:none!important}
+.md-evidence {line-height:1.55; padding:12px}
+.md-evidence p, .md-evidence li {margin:8px 0}
+.md-evidence button {color:inherit; border:1px solid #7298aa; border-radius:5px; padding:3px 7px; cursor:pointer}
+.md-evidence button:hover {outline:2px solid #238c88}
+.md-track {display:grid; grid-template-columns:78px 1fr; align-items:center; font-size:13px; margin:9px 0}
+.md-bars {display:flex; gap:1px; min-width:0}
+.md-bars button {display:flex; align-items:flex-end; padding:0; border:0; border-radius:2px; min-width:0; flex:1; height:45px; background:#8295a925}
+.md-bars span {display:block; width:100%}
+.md-bars [aria-current] {outline:2px solid #6797e9; outline-offset:1px}
+.md-fat {margin:10px 0; padding:8px 12px; border-left:3px solid #238c88}
+"""
+
+_NAVIGATION = """() => {
+    document.addEventListener('click', event => {
+        const button = event.target.closest('.md-evidence button[data-slice]');
+        if (!button) return;
+        const trigger = document.getElementById('md-target');
+        trigger.dataset.target = [button.dataset.label, button.dataset.slice].join(',');
+        trigger.click();
+    });
+}"""
 
 
 _CLEAR_JS = """() => { Object.keys(localStorage).filter(k => k.startsWith('gradio:')).forEach(k => localStorage.removeItem(k)); }"""
@@ -151,6 +204,9 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
                              allow_custom_value=True, scale=3)
         use_ts = gr.Checkbox(value=True, label="Verificación cruzada con TotalSegmentator", scale=1)
         go = gr.Button("Analizar", variant="primary", scale=1)
+    show_example = gr.Button("Abrir ejemplo sintético")
+    target = gr.Textbox(visible=False)
+    trigger = gr.Button("Ir al corte", elem_id="md-target")
     summary = gr.Markdown()
     with gr.Row():
         with gr.Column(scale=3):
@@ -164,17 +220,25 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
                                     allow_custom_value=True)
             view = gr.HTML()
         with gr.Column(scale=2):
+            explanation = gr.HTML()
             gr.Markdown("**Celdas de la cuadrícula (corte actual)**: músculo dominante, fracción de la celda, confianza y acuerdo")
             grid_html = gr.HTML()
             grid_df = gr.State()
     gr.Markdown("### Hallazgos por músculo (clic en una fila → va a su mejor corte)")
     table = gr.Dataframe(interactive=False, wrap=True)
 
+    with gr.Accordion("Informe de identificación y evidencias", open=True):
+        report = gr.HTML()
+    demo.load(None, js=_NAVIGATION)
+    trigger.click(jump_to_evidence, [state, target], [k, highlight],
+                  js="(state, _) => [state, document.getElementById('md-target').dataset.target]")
     root.change(list_series, root, series)
     demo.load(list_series, root, series)
-    go.click(run, [root, series, use_ts], [state, summary, table, k, highlight, view, grid_html, grid_df])
+    outputs = [state, summary, table, k, highlight, view, grid_html, grid_df, explanation, report]
+    go.click(run, [root, series, use_ts], outputs)
+    show_example.click(run_example, outputs=outputs)
     for c in (k, show_grid, grid_n, highlight, show_unc, contours):
-        c.change(draw, [state, k, show_grid, grid_n, highlight, show_unc, contours], [view, grid_html, grid_df])
+        c.change(draw, [state, k, show_grid, grid_n, highlight, show_unc, contours], [view, grid_html, grid_df, explanation])
     table.select(on_select, state, [k, highlight])
 
 if __name__ == "__main__":
@@ -182,4 +246,4 @@ if __name__ == "__main__":
     # browser's localStorage, which would be a persistent copy of patient images.
     demo.queue().launch(server_name=os.environ.get("MD_HOST", "127.0.0.1"),
                         server_port=int(os.environ.get("MD_PORT", 7860)),
-                        run_history=False, footer_links=[], js=_CLEAR_JS)
+                        run_history=False, footer_links=[], js=_CLEAR_JS, css=_CSS)
