@@ -28,7 +28,7 @@ Todo se hace **en memoria**: no se guardan imágenes, máscaras ni informes. La 
 ## Visor de explicabilidad en el equipo local
 
 Con el entorno de este portátil ya instalado, ejecuta `Joel-local.cmd` y abre
-`http://127.0.0.1:7866`. El lanzador utiliza `third_party/joel`, la configuración
+`http://127.0.0.1:7868`. El lanzador utiliza `third_party/joel`, la configuración
 local `third_party/offline/sitecustomize.py`, pesos locales y lotes de un corte.
 Estos recursos locales no forman parte del repositorio.
 
@@ -37,6 +37,9 @@ Estos recursos locales no forman parte del repositorio.
 - En el informe, pulsa **Área máxima** y luego **Menor acuerdo** para comparar cortes.
   Los saltos de adquisición se indican aparte y se excluyen al comparar áreas contiguas.
   La falta de detección no permite inferir infiltración grasa.
+
+Consulta [Patrones e infiltración](PATRONES.md) para interpretar el grado T1
+exploratorio, las referencias Dixon y las comparaciones de señal por lado.
 
 ## Instalación (de cero; en MareNostrum, preparar con internet y copiar)
 ```bash

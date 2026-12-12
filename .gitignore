@@ -20,3 +20,5 @@ logs/
 
 # Public benchmark archives (large; download them, do not commit)
 *.zip
+
+/data/validacion_adultos/

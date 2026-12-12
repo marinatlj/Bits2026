@@ -97,8 +97,8 @@ def muscle_findings(vol: Volume, seg: dict, table: LabelTable, regions: list[dic
         slices = [int(k) for k in np.nonzero(areas >= MIN_AREA_MM2)[0]]
         if not slices:
             continue
-        mc = float(conf[m].astype(np.float32).mean())
-        ta = float(agree[m].mean())
+        mc = round(float(conf[m].astype(np.float32).mean()), 3) if conf is not None else None
+        ta = round(float(agree[m].mean()), 3) if agree is not None else None
         edge_frac = float(m[:, edge].sum() / max(1, m.sum()))
         # continuity: gaps inside the run of slices where the muscle is present
         gaps = int(sum(1 for a, b in zip(slices, slices[1:]) if b - a > 1))
@@ -115,7 +115,7 @@ def muscle_findings(vol: Volume, seg: dict, table: LabelTable, regions: list[dic
             "bbox_best_slice": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())],
             "max_area_cm2": round(float(areas.max()) / 100, 2),
             "volume_cm3": round(float(areas.sum()) * dz / 1000, 1),
-            "mean_confidence": round(mc, 3), "tta_agreement": round(ta, 3),
+            "mean_confidence": mc, "tta_agreement": ta,
             "fov_edge_fraction": round(edge_frac, 3), "slice_gaps": gaps,
             "centroid_ras_x_mm": round(cx, 1),
         }
@@ -144,9 +144,9 @@ def muscle_findings(vol: Volume, seg: dict, table: LabelTable, regions: list[dic
 
 def _status(f: dict):
     reasons = []
-    if f["mean_confidence"] < CONF_OK:
+    if f["mean_confidence"] is not None and f["mean_confidence"] < CONF_OK:
         reasons.append(f"confianza media {f['mean_confidence']:.2f} < {CONF_OK}")
-    if f["tta_agreement"] < TTA_OK:
+    if f["tta_agreement"] is not None and f["tta_agreement"] < TTA_OK:
         reasons.append(f"acuerdo entre variantes del ensemble (escalas y espejo) {f['tta_agreement']:.2f} < {TTA_OK}")
     if f["side_check"] is False:
         reasons.append("lateralidad incoherente con su contralateral")
@@ -155,6 +155,8 @@ def _status(f: dict):
     if f["fov_edge_fraction"] > BORDER_FRAC:
         return "no evaluable", reasons + ["cortado por el borde del campo de visión"]
     if not reasons:
+        if f["mean_confidence"] is None:
+            return "identificado", ["contorno tomado de la máscara revisada"]
         return "identificado", ["Los controles disponibles superan los umbrales de identificación"]
     return "dudoso", reasons
 
@@ -179,7 +181,7 @@ def missing_expected(findings: list[dict], regions: list[dict], table: LabelTabl
     return out
 
 
-def grid_cells(labels2d: np.ndarray, conf2d: np.ndarray, agree2d: np.ndarray, n: int,
+def grid_cells(labels2d: np.ndarray, conf2d: np.ndarray | None, agree2d: np.ndarray | None, n: int,
                table: LabelTable) -> list[dict]:
     """Explanation layer: for an n x n grid, the dominant label of every non-empty cell."""
     H, W = labels2d.shape
@@ -199,8 +201,10 @@ def grid_cells(labels2d: np.ndarray, conf2d: np.ndarray, agree2d: np.ndarray, n:
                           "label": v, "name_es": table.name_es(v),
                           "fraction": round(float(sel.mean()), 2),
                           "n_labels": int(len(vals)),
-                          "confidence": round(float(conf2d[ys[i]:ys[i + 1], xs[j]:xs[j + 1]][sel].astype(np.float32).mean()), 2),
-                          "tta_agreement": round(float(agree2d[ys[i]:ys[i + 1], xs[j]:xs[j + 1]][sel].mean()), 2)})
+                          "confidence": round(float(conf2d[ys[i]:ys[i + 1], xs[j]:xs[j + 1]][sel].astype(np.float32).mean()), 2)
+                          if conf2d is not None else None,
+                          "tta_agreement": round(float(agree2d[ys[i]:ys[i + 1], xs[j]:xs[j + 1]][sel].mean()), 2)
+                          if agree2d is not None else None})
     return cells
 
 
@@ -213,13 +217,15 @@ def summarize(findings: list[dict], missing: list[dict], regions: list[dict], ts
     for r in regions:
         reg_count[r["region"]] += 1
     side_checks = [f["side_check"] for f in findings if f["side_check"] is not None]
+    confidences = [f["mean_confidence"] for f in muscles if f["mean_confidence"] is not None]
+    agreements = [f["tta_agreement"] for f in muscles if f["tta_agreement"] is not None]
     return {
         "muscles_found": len(muscles),
         "identified": st["identificado"], "doubtful": st["dudoso"], "unassessable": st["no evaluable"],
         "expected_not_found": len(missing),
         "slices_per_region": dict(reg_count),
         "side_check_pass_rate": round(float(np.mean(side_checks)), 3) if side_checks else None,
-        "mean_tta_agreement": round(float(np.mean([f["tta_agreement"] for f in muscles])), 3) if muscles else None,
-        "mean_confidence": round(float(np.mean([f["mean_confidence"] for f in muscles])), 3) if muscles else None,
+        "mean_tta_agreement": round(float(np.mean(agreements)), 3) if agreements else None,
+        "mean_confidence": round(float(np.mean(confidences)), 3) if confidences else None,
         "totalseg_mean_dice": round(float(np.mean([r["dice"] for r in ts_agree])), 3) if ts_agree else None,
     }

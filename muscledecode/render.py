@@ -34,10 +34,12 @@ def _font(size: int):
 def render_slice(img2d, lab2d, table, *, window=None, alpha=0.35, contours=True,
                  numbers: dict | None = None, highlight: int | None = None,
                  grid_n: int = 0, grid_cells: list | None = None, scale: int = 2,
-                 uncertain2d=None, mask_bones=False) -> str:
+                 uncertain2d=None, mask_bones=False, fat_signal2d=None, recovered2d=None,
+                 orientation: tuple[str, str] | None = None) -> str:
     """Return a data-URI PNG. `numbers` maps label -> short id drawn at its centroid."""
-    lo, hi = window or (np.percentile(img2d, 1), np.percentile(img2d, 99.5))
-    g = _gray(img2d, lo, hi)
+    finite = np.isfinite(img2d)
+    lo, hi = window or (np.percentile(img2d[finite], (1, 99.5)) if finite.any() else (0, 1))
+    g = _gray(np.where(finite, img2d, lo), lo, hi)
     rgb = np.stack([g] * 3, -1).astype(np.float32)
     lab = lab2d.copy()
     if mask_bones:
@@ -50,6 +52,8 @@ def render_slice(img2d, lab2d, table, *, window=None, alpha=0.35, contours=True,
         c = np.array(label_color(v), np.float32)
         a = alpha * (2.0 if v == highlight else (0.4 if highlight else 1.0))
         rgb[m] = rgb[m] * (1 - a) + c * a
+    if fat_signal2d is not None:
+        rgb[fat_signal2d] = (255, 190, 30)
     if contours:
         b = find_boundaries(lab, mode="inner")
         for v in vals:
@@ -60,6 +64,8 @@ def render_slice(img2d, lab2d, table, *, window=None, alpha=0.35, contours=True,
         intensity = disagreement[..., None] * (lab > 0)[..., None]
         heat = np.stack([np.full_like(g,255), 210*(1-disagreement), 25*disagreement], -1)
         rgb = rgb*(1-intensity) + heat*intensity
+    if recovered2d is not None:
+        rgb[find_boundaries(recovered2d, mode="inner")] = (0, 225, 255)
     im = Image.fromarray(rgb.clip(0, 255).astype(np.uint8)).resize(
         (img2d.shape[1] * scale, img2d.shape[0] * scale), Image.NEAREST)
     d = ImageDraw.Draw(im)
@@ -83,9 +89,19 @@ def render_slice(img2d, lab2d, table, *, window=None, alpha=0.35, contours=True,
             y, x = com[0] * scale, com[1] * scale
             t = str(numbers[v])
             d.text((x, y), t, fill=(0, 0, 0), font=f, anchor="mm", stroke_width=3, stroke_fill=(255, 255, 255))
-    f = _font(8 * scale)
-    d.text((6, H * scale - 8 * scale - 6), "D (paciente)", fill=(255, 255, 255), font=f)
-    d.text((W * scale - 6, H * scale - 8 * scale - 6), "I", fill=(255, 255, 255), font=f, anchor="ra")
+    if orientation is not None:
+        x_axis, y_axis = orientation
+        f = _font(max(7, round(min(H, W) * 0.035)) * scale)
+        style = dict(fill=(255, 255, 255), font=f, stroke_width=scale, stroke_fill=(0, 0, 0))
+        margin = 3 * scale
+        if x_axis in ("L", "R"):
+            left, right = ("I", "D") if x_axis == "R" else ("D", "I")
+            d.text((margin, H * scale - margin), left, anchor="lb", **style)
+            d.text((W * scale - margin, H * scale - margin), right, anchor="rb", **style)
+        elif y_axis in ("L", "R"):
+            top, bottom = ("I", "D") if y_axis == "R" else ("D", "I")
+            d.text((margin, margin), top, anchor="lt", **style)
+            d.text((margin, H * scale - margin), bottom, anchor="lb", **style)
     buf = io.BytesIO()
     im.save(buf, format="PNG")
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()

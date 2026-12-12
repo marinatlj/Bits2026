@@ -122,6 +122,11 @@ def read_series(path: str) -> Volume:
         import pydicom
         ds = pydicom.dcmread(files[0], stop_before_pixels=True)
         meta.update(series_description=str(getattr(ds, "SeriesDescription", "")),
+                    modality=str(getattr(ds, "Modality", "")),
+                    protocol_name=str(getattr(ds, "ProtocolName", "")),
+                    sequence_name=str(getattr(ds, "SequenceName", "")),
+                    scan_options=str(getattr(ds, "ScanOptions", "")),
+                    image_type=str(getattr(ds, "ImageType", "")),
                     age=str(getattr(ds, "PatientAge", "")), sex=str(getattr(ds, "PatientSex", "")))
     except Exception:
         pass
@@ -134,3 +139,35 @@ def to_nifti(vol: Volume, data: np.ndarray | None = None):
     import nibabel as nib
     arr = vol.data if data is None else data
     return nib.Nifti1Image(np.ascontiguousarray(arr.transpose(2, 1, 0)), vol.affine)
+
+
+def _read_aligned_nifti(path: str, vol: Volume, description: str) -> np.ndarray:
+    import nibabel as nib
+
+    if not path.lower().endswith((".nii", ".nii.gz")):
+        raise ValueError(f"{description} debe ser un archivo NIfTI (.nii o .nii.gz)")
+    try:
+        img = nib.load(path, mmap="r")
+        if img.shape != vol.data.shape[::-1] or not np.allclose(img.affine, vol.affine, atol=1e-3, rtol=0):
+            raise ValueError(f"{description} debe usar la misma cuadrícula que la T1")
+        return np.ascontiguousarray(img.get_fdata(dtype=np.float32, caching="unchanged").transpose(2, 1, 0))
+    except (OSError, nib.filebasedimages.ImageFileError) as exc:
+        raise ValueError(f"No se pudo leer {description.lower()}") from exc
+
+
+def read_pdff(path: str, vol: Volume, *, in_percent: bool) -> np.ndarray:
+    """Read an already registered Dixon PDFF NIfTI as percent in z, y, x order."""
+    data = _read_aligned_nifti(path, vol, "El mapa Dixon PDFF")
+    maximum = 100 if in_percent else 1
+    if not np.isfinite(data).any() or np.any((data < 0) | (data > maximum) | np.isinf(data)):
+        raise ValueError("El mapa Dixon PDFF contiene valores incompatibles con la unidad indicada")
+    return data if in_percent else data * 100
+
+
+def read_reference_labels(path: str, vol: Volume) -> np.ndarray:
+    """Read the expert-edited muscle labelmap on the native T1 grid."""
+    data = _read_aligned_nifti(path, vol, "La máscara revisada")
+    if (not np.isfinite(data).all() or np.any((data < 0) | (data > np.iinfo(np.int16).max))
+            or np.any(data != np.floor(data))):
+        raise ValueError("La máscara revisada debe contener etiquetas enteras no negativas")
+    return data.astype(np.int16)

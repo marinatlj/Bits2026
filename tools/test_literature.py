@@ -27,6 +27,21 @@ class LiteratureTests(unittest.TestCase):
         self.grade["grade"] = 2
         self.assertEqual(self.pairs()[0][-1], "Sin diferencia")
 
+    def test_signal_is_not_a_reviewed_grade(self):
+        self.r["fat"] = {}
+        for f in self.r["findings"]:
+            if f["label"] not in (4,6):
+                continue
+            n = 30 if f["label"] == 6 else 5
+            f["fat_infiltration"] = dict(grade=1, evidence=[
+                dict(slice=k, pixels=100, bright_pixels=n, low_count=n-1, high_count=n+1)
+                for k in (11,12)])
+        self.assertFalse(self.pairs())
+        data = lib.automatic_rows(self.r, [])
+        self.assertIn("Mismo sentido", lib.paired_signal(self.pattern, data, ex._jump))
+        self.assertFalse(lib.paired_signal(self.pattern, lib.automatic_rows(self.r,[12]), ex._jump))
+        self.assertNotIn("Mercuri 0–4", lib.panel(self.r, ex._jump))
+
     def test_incompatible(self):
         for key, value in [("slice", 11), ("scale", "PDFF"), ("grade", 5), ("grade", False),
                            ("basis", ""), ("reviewed", False)]:

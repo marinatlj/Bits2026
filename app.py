@@ -59,7 +59,9 @@ def list_series(root):
 def findings_df(res):
     rows = []
     for i, f in enumerate([f for f in res["findings"] if not f["is_bone"]], start=1):
-        rows.append({"#": i, "estado": STATUS_ICON[f["status"]] + " " + f["status"],
+        est = f.get("fat_infiltration") or {}
+        rows.append({"grado T1": est.get("grade"), "señal brillante %": est.get("bright_pct"),
+                     "#": i, "estado": STATUS_ICON[f["status"]] + " " + f["status"],
                      "músculo": f["name_es"], "región": REGION_ES.get(f["model_region"], f["model_region"]),
                      "cortes": f"{f['slices'][0]}–{f['slices'][-1]} ({f['n_slices']})",
                      "mejor corte": f["best_slice"], "área máx cm²": f["max_area_cm2"],
@@ -73,16 +75,19 @@ def findings_df(res):
     return pd.DataFrame(rows)
 
 
-def run(root, series, use_ts, progress=gr.Progress()):
+def run(root, series, use_ts, pdff_path="", pdff_percent=True, progress=gr.Progress()):
     if not series:
         raise gr.Error("Elige una serie")
     from muscledecode.pipeline import analyse_volume
-    ref = None
+    ref = pdff = None
     if series == SYNTH:
         vol, ref = make_phantom(model().table)
     else:
         try:
             vol = read_series(os.path.join(root, series))
+            if pdff_path and pdff_path.strip():
+                from muscledecode.io_dicom import read_pdff
+                pdff = read_pdff(pdff_path.strip(), vol, in_percent=pdff_percent)
         except Exception as e:  # SeriesError or unreadable folder: explain it and clear old results
             msg = f"Serie no válida: {e}" if isinstance(e, ValueError) else f"No se pudo leer la serie: {e}"
             gr.Warning(msg)
@@ -90,7 +95,7 @@ def run(root, series, use_ts, progress=gr.Progress()):
                     pd.DataFrame(), gr.update(maximum=1, value=0),
                     gr.update(choices=[("(ninguno)", -1)], value=-1), "", "", pd.DataFrame(), "", "")
     progress(0.05, desc="Segmentando (MuscleMap, multiescala + espejo)…")
-    res = analyse_volume(vol, model(), use_totalseg=use_ts,
+    res = analyse_volume(vol, model(), use_totalseg=use_ts, pdff=pdff,
                          progress=lambda f: progress(0.05 + 0.6 * f, desc="Segmentando…"))
     res["table"] = model().table
     st = res["seg"].get("scale_table") or []
@@ -150,13 +155,36 @@ def draw(res, k, show_grid, grid_n, highlight, show_unc, contours):
     lab, conf, agr = seg["labels"][k], seg["confidence"][k], seg["tta_agree"][k]
     original = show_unc == "Original"
     heat = show_unc == "Desacuerdo"
-    if original or heat:
+    signal = show_unc == "Señal T1"
+    if original or heat or signal:
         show_grid = False
         contours = False
     cells = analysis.grid_cells(lab, conf, agr, int(grid_n), table) if show_grid else []
     hl = None if highlight in (None, -1) else int(highlight)
+    bright = recovered = None
+    signal_note = ""
+    if signal:
+        bright = np.zeros_like(lab, dtype=bool)
+        recovered = bright.copy()
+        measured = 0
+        for f in res["findings"]:
+            if hl is not None and f["label"] != hl:
+                continue
+            for row in (f.get("fat_infiltration") or {}).get("evidence", []):
+                if row["slice"] != k:
+                    continue
+                mask = lab == f["label"]
+                if row["added"] is not None:
+                    mask.flat[row["added"]] = True
+                    recovered.flat[row["added"]] = True
+                bright |= mask & np.isfinite(vol.data[k]) & (vol.data[k] >= row["threshold"])
+                measured += 1
+        signal_note = (" · Amarillo = señal T1 brillante. Cian = contorno recuperado." if measured
+                       else " · Sin medición T1 en este corte para la selección.")
+    import nibabel as nib
     uri = render_slice(vol.data[k], np.zeros_like(lab) if original else lab, table,
-                       numbers=None if heat else res["numbers"], highlight=hl, alpha=0 if heat else 0.35,
+                       numbers=None if heat or signal else res["numbers"], highlight=hl, alpha=0 if heat or signal else 0.35,
+                       fat_signal2d=bright, recovered2d=recovered, orientation=nib.aff2axcodes(vol.affine)[:2],
                        grid_n=int(grid_n) if show_grid else 0, grid_cells=cells, contours=contours,
                        uncertain2d=(1-agr.astype(np.float32)) if heat else None)
     r = res["regions"][k]
@@ -174,7 +202,7 @@ def draw(res, k, show_grid, grid_n, highlight, show_unc, contours):
             f"(áreas muscular por región mm²: {r['scores_mm2']}){gap_note}</div>"
             f"<img src='{uri}' style='max-width:100%;image-rendering:pixelated;'/>"
             f"<div style='font-size:12px'>{legend}</div>"
-            f"<div style='font-size:11px;color:#888'>Convención radiológica: derecha del paciente a la izquierda de la imagen."
+            f"<div style='font-size:11px;color:#888'>D = derecha · I = izquierda{signal_note}"
             f"{' Desacuerdo dentro de las máscaras · gris 0 %, naranja 50 %, rojo 100 %.' if heat else ''}</div>")
     cdf = pd.DataFrame(cells).drop(columns=["row", "col", "label"], errors="ignore") if cells else pd.DataFrame()
     cdf = cdf.rename(columns={"cell": "celda", "name_es": "músculo dominante", "fraction": "fracción celda",
@@ -247,6 +275,11 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
                              allow_custom_value=True, scale=3)
         use_ts = gr.Checkbox(value=False, label="Verificación cruzada con TotalSegmentator", scale=1)
         go = gr.Button("Analizar", variant="primary", scale=1)
+    with gr.Accordion("Opcional · Referencia Dixon alineada con esta serie", open=False):
+        pdff_path = gr.Textbox(label="Ruta local del NIfTI PDFF registrado · dejar vacío para T1")
+        pdff_percent = gr.Checkbox(value=True, label="Unidades 0–100 % (desmarcar si son 0–1)")
+    series.input(lambda: "", outputs=pdff_path)
+    root.input(lambda: "", outputs=pdff_path)
     show_example = gr.Button("Abrir ejemplo sintético")
     target = gr.Textbox(visible=False)
     trigger = gr.Button("Ir al corte", elem_id="md-target")
@@ -259,7 +292,7 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
             with gr.Row():
                 show_grid = gr.Checkbox(False, label="Cuadrícula")
                 grid_n = gr.Slider(4, 16, step=1, value=8, label="N×N")
-                show_unc = gr.Radio(["Original", "Anatomía", "Desacuerdo"], value="Anatomía", label="Vista")
+                show_unc = gr.Radio(["Original", "Anatomía", "Desacuerdo", "Señal T1"], value="Anatomía", label="Vista")
                 contours = gr.Checkbox(True, label="Contornos")
             highlight = gr.Dropdown(label="Resaltar músculo", choices=[("(ninguno)", -1)], value=-1,
                                     allow_custom_value=True)
@@ -273,13 +306,17 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
     table = gr.Dataframe(interactive=False, wrap=True)
 
 
+    if os.environ.get("MD_ADULT_VALIDATION"):
+        from muscledecode.myosegmentum_view import build_validation_tab
+        with gr.Accordion("Validación Dixon · MyoSegmenTUM", open=False):
+            build_validation_tab(demo)
     demo.load(None, js=_NAVIGATION)
     trigger.click(jump_to_evidence, [state, target], [k, highlight],
                   js="(state, _) => [state, document.getElementById('md-target').dataset.target]")
     root.change(list_series, root, series)
     demo.load(list_series, root, series)
     outputs = [state, summary, table, k, highlight, view, grid_html, grid_df, explanation, report]
-    go.click(run, [root, series, use_ts], outputs)
+    go.click(run, [root, series, use_ts, pdff_path, pdff_percent], outputs)
     show_example.click(run_example, outputs=outputs)
     gr.on(triggers=[c.change for c in (k, show_grid, grid_n, highlight, show_unc, contours)], fn=draw, inputs= [state, k, show_grid, grid_n, highlight, show_unc, contours], outputs=[view, grid_html, grid_df, explanation], trigger_mode="always_last")
     table.select(on_select, state, [k, highlight])

@@ -7,7 +7,30 @@ Las listas indican afectación mayor y menor **relativa** en las cohortes descri
 No son estimaciones de sensibilidad ni una revisión sistemática. Verificar los
 patrones con especialistas antes de cualquier uso clínico.
 
-## Integración propuesta para infiltración
+## Comparaciones automáticas de señal T1
+
+Integración selectiva de la rama codex/gradacion-infiltracion-grasa (a56322a).
+El campo fat_infiltration de cada hallazgo contiene el grado exploratorio de la
+serie, los píxeles brillantes, el intervalo de sensibilidad al umbral y el corte
+representativo. Los cortes de una misma serie se ponderan por píxeles para el
+grado. No se convierte el grado global en una anotación por corte.
+
+El visor muestra la señal brillante en amarillo y los bordes recuperados en cian.
+No se recuperan huecos usando vecinos separados por saltos de adquisición.
+Los contrastes automáticos usan la media de porcentajes por corte, con igual
+peso por corte, en al menos dos cortes comunes del mismo lado con controles
+de identificación, confianza y acuerdo. Solo se indica el sentido si las bandas
+de sensibilidad al umbral quedan separadas. No se interpreta el recuento de
+comparaciones como probabilidad o diagnóstico. Los contrastes no sustituyen
+la valoración del patrón anatómico completo, la edad o la fase de la enfermedad.
+
+Dixon requiere un NIfTI local ya registrado y la unidad correcta. La coincidencia
+de geometría no demuestra por sí sola el registro anatómico. Para validar el
+conjunto adulto por separado, usar tools/eval_dixon.py --root con la carpeta
+extraída o definir MD_ADULT_VALIDATION antes de iniciar el visor. Se conserva
+tools/eval_myosegmentum.py para el benchmark de segmentación de Joel.
+
+## Grados revisados independientes
 
 En memoria, antes de llamar a `present`, aportar `result["fat"]` por etiqueta
 entera de MuscleMap. Ejemplo inventado para una escala ordinal de 0 a 4 en la
