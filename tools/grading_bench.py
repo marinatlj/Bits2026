@@ -29,7 +29,7 @@ from eval_myosegmentum import GROUPS, SIDE, load_subject  # noqa: E402
 from muscledecode import fatquant as fq  # noqa: E402
 
 # (method, lean reference, fat percentile in the subcutaneous rim)
-METHODS = [("threshold-core", "pct35", 80), ("threshold-core-c60", "pct10", 80)]
+METHODS = [("threshold", "pct35", 80), ("threshold-core", "pct20", 80), ("threshold-core-c60", "pct10", 80)]
 HUYSMANS_MEANS = (8.2, 10.7, 19.8, 40.0, 69.0)        # mean PDFF per Mercuri grade 0-4 (JCSM 2025)
 FF_EDGES = [(a + b) / 2 for a, b in zip(HUYSMANS_MEANS, HUYSMANS_MEANS[1:])]  # 9.45, 15.25, 29.9, 54.5
 

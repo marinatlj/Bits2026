@@ -66,9 +66,16 @@ class GradingTest(unittest.TestCase):
         self.assertIsNone(fat[1]["grade"])
         self.assertIn("supresión grasa", fat[1]["reason"])
 
-    def test_doubtful_muscle_is_not_graded(self):
+    def test_doubtful_muscle_is_graded_as_orientative(self):
         vol, seg, findings = make(0.3, 0.0)
-        findings[0]["status"] = "dudoso"
+        findings[0]["status"], findings[0]["reasons"] = "dudoso", ["confianza media 0.55 < 0.6"]
+        grading.grade_findings(vol, seg, findings, [])
+        self.assertIsNotNone(findings[0]["fat"]["grade"])
+        self.assertIn("orientativo", findings[0]["fat"]["flags"][0])
+
+    def test_unassessable_contour_is_not_graded(self):
+        vol, seg, findings = make(0.3, 0.0)
+        findings[0]["status"] = "no evaluable"
         grading.grade_findings(vol, seg, findings, [])
         self.assertIsNone(findings[0]["fat"]["grade"])
         self.assertIn("no fiable", findings[0]["fat"]["reason"])

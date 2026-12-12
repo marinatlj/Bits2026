@@ -77,54 +77,46 @@ Sin adaptación, el modelo falla por completo en niños pequeños.
 - fragmentación en los casos reales de 1,107 a 1,018, menor en las 20 series.
 
 ## Gradación de la infiltración grasa (Mercuri estimado en T1)
-Módulo `muscledecode/grading.py`, basado en la rama de Marc (`marc-explainability`), simplificado y revalidado. No incluye la parte de informe.
+Módulo `muscledecode/grading.py`, basado en la rama de Marc (`marc-explainability`, solo la gradación, sin informe).
 
-**Qué mide.** Para cada músculo identificado con fiabilidad, el **% de su volumen interior con señal de grasa**, que es la definición de la escala de Mercuri: 0 normal, 1 < 30 %, 2 30–60 %, 3 > 60 %, 4 completo.
+**Qué mide.** Para cada músculo, el **% de su volumen interior con señal de grasa**, que es la definición de Mercuri: 0 normal, 1 < 30 %, 2 30–60 %, 3 > 60 %, 4 completo. El grado 0 llega hasta el 5 % (en un adulto sano medimos un 1,9 % de fondo).
 
-**Cómo decide qué es grasa.** T1 no tiene escala absoluta, así que cada corte se calibra con referencias de la propia imagen:
-- **músculo sano**: el **percentil 10** de los vóxeles musculares fiables del corte (el tejido muscular sano que queda);
-- **grasa**: el **percentil 80** de la grasa subcutánea (franja de 1,5–8 mm bajo la piel);
-- un vóxel es graso si supera el **60 % del camino músculo→grasa**;
-- el rango de grado se calcula moviendo ese punto al 50 % y al 70 %.
+**Cómo decide qué es grasa.** En cada corte se calibra con la propia imagen:
+- **músculo sano**: el **percentil 20** de los vóxeles musculares;
+- **grasa**: el percentil 80 de la grasa subcutánea (franja de 1,5–8 mm bajo la piel);
+- un vóxel es graso si supera la **mitad del camino** músculo→grasa;
+- el rango de grado sale de mover ese punto al 40 % y al 60 %.
 
-**Reglas adicionales:**
-- Grado 0 hasta el 5 %: en un adulto sano medimos un 1,9 % de "volumen graso" de fondo.
-- Solo se usa el interior del músculo, quitando 1 píxel de borde.
-- Se descartan los cortes poco fiables.
-- La serie solo se gradúa si **en la imagen** la grasa subcutánea es claramente más brillante que el músculo (cociente ≥ 1,3). El nombre de la secuencia solo genera un aviso.
+Además:
+- Solo se usa el interior del músculo.
+- Los músculos con contorno **dudoso** se gradúan con el aviso "grado orientativo"; los "no evaluables" no se gradúan.
+- La serie solo se gradúa si en la imagen la grasa es claramente más brillante que el músculo; el nombre de la secuencia solo genera un aviso.
 
-**Validación** (`tools/grading_bench.py`). Se usa MyoSegmenTUM con imagen agua + grasa (parecida a T1) y el **PDFF Dixon** como referencia, en cuatro condiciones:
-- adultos reales;
-- infiltración sintética en parches (0–74 %);
-- niños sintéticos (tamaño 0,5);
-- infiltración difusa en todos los grupos.
+**Por qué esta configuración.** Es la única que queda arriba en los dos criterios de validación:
 
-| Referencia de músculo sano | Máscaras | Grado exacto | ±1 grado | Kappa ponderada | r |
-|---|---|---|---|---|---|
-| P35, corte 50 % (versión anterior) | manuales | 74 % (57 % en difusa) | 100 % | 0,90 | 0,980 |
-| **P10, corte 60 % (actual)** | manuales | **86 %** (97 % en difusa) | 100 % | **0,95** | **0,994** |
-| **P10, corte 60 % (actual)** | **nuestra segmentación** | 68 % | 98 % | 0,84 | 0,933 |
+| Configuración | Casos reales: concordancia con la literatura¹ | Referencia PDFF, máscaras manuales² | Referencia PDFF, nuestra segmentación² | Infiltración difusa (manual / auto) |
+|---|---|---|---|---|
+| Marc (P35, 50 %, contorno completo) | 0,69 (0,86 con dudosos) | — | 61 % · kappa 0,79 | — / 44 % |
+| P10, 60 % | 0,62 (0,77 con dudosos) | 87 % · kappa 0,95 | 66 % · kappa 0,84 | 97 % / 54 % |
+| **P20, 50 %, interior + dudosos (actual)** | **0,86** | 83 % · kappa 0,94 | **66 % · ±1 grado 98 % · kappa 0,84** | **97 % / 56 %** |
 
-**Probado y descartado** (sin mejora medible):
-- fracción grasa lineal por vóxel;
-- mezcla de gaussianas;
-- corrección N4;
-- relleno de huecos;
-- expansión del contorno por envoltura;
-- expansión por probabilidad del modelo.
+¹ `tools/grading_patterns.py`. Por cada par (músculo descrito como más afectado, músculo descrito como conservado) en los artículos de `Información/` (patrones extraídos por Marc en `tools/literature_patterns.json`, con fuente y página), cuenta si nuestro % de grasa es mayor en el primero. 0,5 = azar; 7 enfermedades evaluables, 35 pares.
 
-**Limitaciones:**
-- En T1 los grados 0 y 1 se distinguen con poca seguridad (r ≈ 0,5 cuando el PDFF es menor del 20 %).
-- Con infiltración difusa grave, la segmentación automática deja sin etiquetar parte del músculo graso, y la gradación puede **subestimar 5–15 puntos**.
-- Los músculos con contorno dudoso se marcan como "no evaluable".
+² `tools/grading_bench.py`. MyoSegmenTUM con imagen agua + grasa (parecida a T1). La referencia es el % del volumen con PDFF ≥ 50 %, en adultos reales, infiltración sintética, niños sintéticos e infiltración difusa. La tabla da el grado exacto.
 
-**Casos reales** (`tools/grading_cases.py`, solo métricas agregadas):
-- todas las series son graduables;
-- DMD, COL6, LAMA2 y TTN dan grados 1–3, y TK2, SMA y TPM3 casi todo grado 0;
-- la concordancia izquierda/derecha está dentro de ±1 grado en el 86–100 % de los pares en casi todas las series;
+**Casos reales** (`tools/grading_cases.py`, agregados):
+- se gradúa el 84 % de los músculos (726 de 868);
+- izquierda y derecha coinciden dentro de ±1 grado en el 98 % de los 318 pares;
 - tarda menos de 1 s por serie.
 
-Se han quitado la comparación con grados de experto y la máscara revisada (no tenemos referencia experta), así como la entrada de PDFF en el visor (los casos solo tienen T1).
+**Probado y descartado:** fracción grasa lineal, mezcla de gaussianas, corrección N4, relleno de huecos, expansión del contorno (por envoltura y por probabilidad del modelo).
+
+**Limitaciones:**
+- En T1, los grados 0 y 1 se distinguen con poca seguridad (se muestra el rango).
+- Con infiltración difusa grave, la segmentación automática pierde parte del músculo graso y la gradación puede **subestimar**.
+- Los grados de los músculos dudosos son orientativos.
+
+Se han quitado la comparación con grados de experto, la máscara revisada y el PDFF del visor.
 
 ## Validación dejando un caso fuera (MareNostrum)
 `loco.py` entrena el adaptador con 9 casos y evalúa el modelo base y el modelo con LoRA en el 10.º. Se ejecutan 10 casos × 4 configuraciones como job array (`slurm/loco_array.sh`), y `loco_report.py` resume los resultados. Ver [slurm/README_marenostrum.md](slurm/README_marenostrum.md).
