@@ -1,1 +1,19 @@
 /Muscle Decode/**/casos/
+
+# Patient data must never be committed, whatever the folder is called
+**/casos/
+*.dcm
+*.DCM
+*.nii
+*.nii.gz
+
+# Local environment, third-party code and model weights
+.venv/
+third_party/
+models/
+__pycache__/
+*.pyc
+
+# Run outputs (aggregate metrics / logs stay out of the repo until reviewed)
+results/
+logs/
