@@ -1,0 +1,6 @@
+numpy>=1.26,<3
+pydicom>=3,<4
+Pillow>=10,<13
+torch>=2.4,<3
+monai==1.5.1
+nibabel>=5,<6
