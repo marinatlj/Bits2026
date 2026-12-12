@@ -3,14 +3,15 @@ from __future__ import annotations
 
 import time
 
-from . import analysis
+from . import analysis, grading
 from .cleanup import clean_labels
 from .io_dicom import Volume, read_series
 from .segment import MuscleMapSegmenter, totalseg_crosscheck
 
 
 def analyse_volume(vol: Volume, seg_model: MuscleMapSegmenter, use_totalseg: bool = True,
-                   tta: bool = True, progress=None, ts_result=None, clean: bool = True) -> dict:
+                   tta: bool = True, progress=None, ts_result=None, clean: bool = True,
+                   grade: bool = True) -> dict:
     t0 = time.perf_counter()
     seg = seg_model.segment(vol, tta=tta, progress=progress)
     cleanup_info = None
@@ -28,9 +29,12 @@ def analyse_volume(vol: Volume, seg_model: MuscleMapSegmenter, use_totalseg: boo
     ts_agree = analysis.totalseg_agreement(seg["labels"], ts, table)
     findings = analysis.muscle_findings(vol, seg, table, regions, ts_agree)
     missing = analysis.missing_expected(findings, regions, table)
+    t3 = time.perf_counter()
+    fat_summary = grading.grade_findings(vol, seg, findings, missing, table) if grade else None
+    t4 = time.perf_counter()
     return {
         "volume": vol, "seg": seg, "totalseg": ts, "regions": regions,
-        "findings": findings, "missing": missing, "totalseg_agreement": ts_agree,
+        "findings": findings, "missing": missing, "totalseg_agreement": ts_agree, "fat_summary": fat_summary,
         "summary": analysis.summarize(findings, missing, regions, ts_agree),
         "provenance": {
             "segmentation_model": f"MuscleMap whole-body {seg_model.model_file} v{seg_model.version} (MIT)",
@@ -39,7 +43,8 @@ def analyse_volume(vol: Volume, seg_model: MuscleMapSegmenter, use_totalseg: boo
             "scale_rule": seg_model.SCALE_RULE,
             "cleanup": cleanup_info or "off",
             "device": str(seg_model.device),
-            "seconds": {"musclemap": round(t1 - t0, 1), "totalseg": round(t2 - t1, 1)},
+            "fat_grading": grading.SCALE if grade else "off",
+            "seconds": {"musclemap": round(t1 - t0, 1), "totalseg": round(t2 - t1, 1), "grading": round(t4 - t3, 1)},
             "thresholds": {"min_area_mm2": analysis.MIN_AREA_MM2, "conf_ok": analysis.CONF_OK,
                            "tta_ok": analysis.TTA_OK, "fov_edge_frac": analysis.BORDER_FRAC},
         },

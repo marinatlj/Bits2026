@@ -34,7 +34,7 @@ def _font(size: int):
 def render_slice(img2d, lab2d, table, *, window=None, alpha=0.35, contours=True,
                  numbers: dict | None = None, highlight: int | None = None,
                  grid_n: int = 0, grid_cells: list | None = None, scale: int = 2,
-                 uncertain2d=None, mask_bones=False) -> str:
+                 uncertain2d=None, mask_bones=False, fat2d=None) -> str:
     """Return a data-URI PNG. `numbers` maps label -> short id drawn at its centroid."""
     lo, hi = window or (np.percentile(img2d, 1), np.percentile(img2d, 99.5))
     g = _gray(img2d, lo, hi)
@@ -55,6 +55,8 @@ def render_slice(img2d, lab2d, table, *, window=None, alpha=0.35, contours=True,
         for v in vals:
             mb = b & (lab == v)
             rgb[mb] = (255, 255, 255) if v == highlight else label_color(v)
+    if fat2d is not None:  # voxels counted as fatty for the highlighted muscle
+        rgb[fat2d] = (255, 176, 0)
     if uncertain2d is not None:  # hatch low-agreement voxels
         hatch = np.zeros_like(uncertain2d, bool)
         hatch[::3, :] = True

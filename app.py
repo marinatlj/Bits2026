@@ -23,7 +23,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from muscledecode import analysis  # noqa: E402
+from muscledecode import analysis, grading  # noqa: E402
 from muscledecode.io_dicom import find_series, read_series  # noqa: E402
 from muscledecode.labels import REGION_ES  # noqa: E402
 from muscledecode.phantom import REFERENCE as PHANTOM_REF, make_phantom  # noqa: E402
@@ -58,8 +58,19 @@ def list_series(root):
 def findings_df(res):
     rows = []
     for i, f in enumerate([f for f in res["findings"] if not f["is_bone"]], start=1):
+        fat = f.get("fat") or {}
+        if fat.get("grade") is not None:
+            lo, hi = fat["pct_range"]
+            g_lo, g_hi = fat["grade_range"]
+            fat_txt = f"{fat['pct']:.0f} % ({min(lo, hi):.0f}–{max(lo, hi):.0f})"
+            grade_txt = fat["grade_name"] + (f" (rango {min(g_lo, g_hi)}–{max(g_lo, g_hi)})" if g_lo != g_hi else "")
+            fat_why = "; ".join(fat["flags"]) or f"{fat['n_slices']} cortes medidos"
+        else:
+            fat_txt, grade_txt, fat_why = "", "no evaluable", fat.get("reason") or ""
         rows.append({"#": i, "estado": STATUS_ICON[f["status"]] + " " + f["status"],
-                     "músculo": f["name_es"], "región": REGION_ES.get(f["model_region"], f["model_region"]),
+                     "músculo": f["name_es"], "infiltración grasa (Mercuri est.)": grade_txt,
+                     "% volumen graso": fat_txt, "gradación: detalle": fat_why,
+                     "región": REGION_ES.get(f["model_region"], f["model_region"]),
                      "cortes": f"{f['slices'][0]}–{f['slices'][-1]} ({f['n_slices']})",
                      "mejor corte": f["best_slice"], "área máx cm²": f["max_area_cm2"],
                      "vol. cm³": f["volume_cm3"], "confianza": f["mean_confidence"],
@@ -68,6 +79,8 @@ def findings_df(res):
                      "_label": f["label"]})
     for m in res["missing"]:
         rows.append({"#": "", "estado": "⛔ no detectado", "músculo": m["name_es"],
+                     "infiltración grasa (Mercuri est.)": "no evaluable",
+                     "gradación: detalle": (m.get("fat") or {}).get("reason", "músculo no detectado"),
                      "región": REGION_ES.get(m["region"], m["region"]), "motivo": "; ".join(m["reasons"])})
     return pd.DataFrame(rows)
 
@@ -118,6 +131,21 @@ def run(root, series, use_ts, use_clean=True, progress=gr.Progress()):
     warns = vol.meta.get("warnings", [])
     if warns:
         md += "\n**⚠️ Avisos de la serie**\n" + "\n".join(f"- {w}" for w in warns) + "\n"
+    fs = res.get("fat_summary")
+    if fs:
+        if not fs["series_gradable"]:
+            md += f"\n**Infiltración grasa** — serie no evaluable: {fs['reason']}\n"
+        else:
+            grades = [f["fat"]["grade"] for f in res["findings"] if not f["is_bone"]]
+            counts = {g: grades.count(g) for g in range(5)}
+            md += (f"\n**Infiltración grasa ({fs['scale']})** — "
+                   + " · ".join(f"grado {g}: {n}" for g, n in counts.items() if n)
+                   + f" · no evaluables: {grades.count(None) + len(res['missing'])}\n\n"
+                   f"Método: {fs['method']}. Cociente grasa/músculo de la serie: {fs['fat_muscle_ratio']}. "
+                   "Validado frente a PDFF Dixon en datos públicos (tools/grading_bench.py). En T1 los grados 0 y 1 "
+                   "se distinguen con menos seguridad; por eso se muestra el rango.\n")
+            if fs.get("warning"):
+                md += f"\n⚠️ {fs['warning']}\n"
     if ref is not None:  # synthetic phantom: compare with its invented reference
         lab = res["seg"]["labels"]
         rows = []
@@ -144,9 +172,23 @@ def draw(res, k, show_grid, grid_n, highlight, show_unc, contours):
     lab, conf, agr = seg["labels"][k], seg["confidence"][k], seg["tta_agree"][k]
     cells = analysis.grid_cells(lab, conf, agr, int(grid_n), model().table) if show_grid else []
     hl = None if highlight in (None, -1) else int(highlight)
+    fat2d, fat_note = None, ""
+    sel = next((f for f in res["findings"] if f["label"] == hl and not f["is_bone"]), None) if hl else None
+    if sel is not None and sel.get("fat"):
+        fat = sel["fat"]
+        row = next((e for e in fat["evidence"] if e["slice"] == k), None)
+        if row is not None:  # show exactly the voxels counted as fatty in this slice
+            fat2d = grading.interior(seg["labels"][k] == hl) & (vol.data[k] >= row["threshold"])
+            fat_note = (f" · <b>{sel['name_es']}</b>: {row['pct']:.0f} % de su volumen con señal de grasa en este corte "
+                        f"(grado global {fat['grade_name']}, {fat['pct']:.0f} %); vóxeles grasos en <span style='color:#ffb000'>ámbar</span>")
+        elif fat["grade"] is None:
+            fat_note = f" · <b>{sel['name_es']}</b>: infiltración no evaluable ({fat['reason']})"
+        else:
+            fat_note = (f" · <b>{sel['name_es']}</b>: grado {fat['grade_name']} ({fat['pct']:.0f} %); este corte no se usó "
+                        f"para graduar — corte representativo: {fat['evidence_slice']}")
     uri = render_slice(vol.data[k], lab, model().table, numbers=res["numbers"], highlight=hl,
                        grid_n=int(grid_n) if show_grid else 0, grid_cells=cells, contours=contours,
-                       uncertain2d=(agr.astype(np.float32) < analysis.TTA_OK) if show_unc else None)
+                       uncertain2d=(agr.astype(np.float32) < analysis.TTA_OK) if show_unc else None, fat2d=fat2d)
     r = res["regions"][k]
     legend = " ".join(
         f"<span style='display:inline-block;margin:2px 6px;'><span style='background:rgb{label_color(v)};"
@@ -159,7 +201,7 @@ def draw(res, k, show_grid, grid_n, highlight, show_unc, contours):
     if 0 < k <= len(gaps) and gaps[k - 1]:
         gap_note += f" · <span style='color:#e67e22'>⚠️ salto de {vol.meta['spacing_to_next_mm'][k - 1]} mm desde el corte anterior</span>"
     html = (f"<div><b>Corte {k}</b> · z = {r['z_mm']} mm · región: <b>{r['region_es']}</b> "
-            f"(áreas muscular por región mm²: {r['scores_mm2']}){gap_note}</div>"
+            f"(áreas muscular por región mm²: {r['scores_mm2']}){gap_note}{fat_note}</div>"
             f"<img src='{uri}' style='max-width:100%;image-rendering:pixelated;'/>"
             f"<div style='font-size:12px'>{legend}</div>"
             f"<div style='font-size:11px;color:#888'>Convención radiológica: derecha del paciente a la izquierda de la imagen."
@@ -177,7 +219,8 @@ def on_select(res, evt: gr.SelectData):
     muscles = [f for f in res["findings"] if not f["is_bone"]]
     if row < len(muscles):
         f = muscles[row]
-        return gr.update(value=f["best_slice"]), gr.update(value=f["label"])
+        k = (f.get("fat") or {}).get("evidence_slice")  # graded muscle: go to its representative slice
+        return gr.update(value=k if k is not None else f["best_slice"]), gr.update(value=f["label"])
     return gr.update(), gr.update()
 
 
