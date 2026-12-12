@@ -106,7 +106,7 @@ por músculo y nivel anatómico. TK2 queda como referencia de adultos.
 Para reproducir el análisis local en el equipo configurado, desde la raíz:
 
 ```powershell
-$env:PYTHONPATH="$PWD/third_party/offline"
+$env:PYTHONPATH="$PWD/tools/offline"
 $env:MD_BATCH=1
 $env:HF_HUB_OFFLINE=1
 third_party\joel\Scripts\python -B -u tools/audit_patterns.py

@@ -1,5 +1,36 @@
 # MuscleDecode — prototipo (identificar músculos y delimitar contornos)
 
+## Demo en otro portátil
+
+Selecciona la rama `marc-explainability` y abre una terminal en la raíz.
+Instala Python 3.11 de 64 bits. La primera instalación requiere conexión.
+La demo utiliza datos inventados y funciona sin GPU, pesos ni casos.
+
+**Windows · PowerShell**
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-demo.txt
+.\Joel-local.cmd
+```
+
+**macOS o Linux**
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements-demo.txt
+PYTHONPATH="$PWD/tools/offline" MD_HOST=127.0.0.1 MD_PORT=7870 GRADIO_SHARE=False HF_HUB_OFFLINE=1 .venv/bin/python -B app.py
+```
+
+Abre [el visor local](http://127.0.0.1:7870) y pulsa **Abrir ejemplo sintético**.
+Despliega **Patrones publicados** para inspeccionar las comparaciones y los cortes.
+El botón **Analizar** ejecuta inferencia y necesita la instalación completa de abajo.
+La puntuación de patrones es experimental. No estima probabilidad de enfermedad.
+
+Mantén los datos reales fuera de Git y de carpetas sincronizadas. Úsalos solo en
+entornos autorizados. Para una presentación pública utiliza exclusivamente la demo.
+El filtro de conexiones Python es una precaución adicional, no sustituye al aislamiento de red.
+
 **Entrada**: una serie DICOM axial T1 (carpeta), leída en solo lectura.
 **Salida**: para cada corte, la etiqueta y el contorno de cada músculo y su lado, la región anatómica del corte, una cuadrícula explicativa opcional y una tabla de hallazgos por músculo (estado ✅ identificado / ⚠️ dudoso / ⛔ no evaluable, con el motivo y los cortes que lo sustentan).
 
@@ -29,8 +60,7 @@ Todo se hace **en memoria**: no se guardan imágenes, máscaras ni informes. La 
 
 Con el entorno de este portátil ya instalado, ejecuta `Joel-local.cmd` y abre
 `http://127.0.0.1:7870`. El lanzador utiliza `third_party/joel`, la configuración
-local `third_party/offline/sitecustomize.py`, pesos locales y lotes de un corte.
-Estos recursos locales no forman parte del repositorio.
+incluida en `tools/offline/sitecustomize.py` y lotes de un corte. Si falta ese entorno usa `.venv`. Los pesos y entornos no se incluyen en Git.
 
 - **Abrir ejemplo sintético** carga mediciones inventadas para probar los enlaces sin inferencia.
 - **Fantoma sintético** en el selector y **Analizar** ejecuta los modelos sobre imágenes inventadas.
@@ -41,7 +71,23 @@ Estos recursos locales no forman parte del repositorio.
 Consulta [Patrones e infiltración](PATRONES.md) para interpretar el grado T1
 exploratorio, las referencias Dixon y las comparaciones de señal por lado.
 
-## Instalación (de cero; en MareNostrum, preparar con internet y copiar)
+## Instalación completa para inferencia
+
+En Windows con GPU NVIDIA compatible, tras crear `.venv` como arriba y con Git instalado:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121
+git clone --depth 1 https://github.com/MuscleMap/MuscleMap third_party/MuscleMap
+.\.venv\Scripts\python.exe -m pip install "setuptools<81" -r requirements.txt -e third_party/MuscleMap
+.\.venv\Scripts\python.exe -c "from scripts.mm_util import ensure_model_downloaded as d; d('wholebody','1.4')"
+.\Joel-local.cmd
+```
+
+En CPU sustituye `cu121` por `cpu`. Deja TotalSegmentator desmarcado si no has
+preparado sus pesos por separado. Prepara las dependencias antes de abrir datos reales.
+
+En Linux con CUDA, prepara el entorno antes de trabajar sin conexión.
+
 ```bash
 python3.11 -m venv .venv && . .venv/bin/activate
 pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cu121

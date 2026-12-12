@@ -11,7 +11,7 @@ set "GRADIO_SHARE=False"
 set "HF_HUB_OFFLINE=1"
 set "HF_HUB_DISABLE_TELEMETRY=1"
 set "NO_PROXY=127.0.0.1,localhost"
-set "PYTHONPATH=%CD%\third_party\offline"
+set "PYTHONPATH=%CD%\tools\offline"
 if not exist "%PYTHONPATH%\sitecustomize.py" (
     echo Falta la configuracion local sin conexion. No se ha iniciado el visor.
     pause
@@ -19,5 +19,12 @@ if not exist "%PYTHONPATH%\sitecustomize.py" (
 )
 set "PYTHONUTF8=1"
 set "MD_BATCH=1"
-third_party\joel\Scripts\python.exe -B -u app.py
+set "MD_PYTHON=third_party\joel\Scripts\python.exe"
+if not exist "%MD_PYTHON%" set "MD_PYTHON=.venv\Scripts\python.exe"
+if not exist "%MD_PYTHON%" (
+    echo Crea el entorno con Python 3.11 siguiendo el README antes de abrir el visor.
+    pause
+    exit /b 1
+)
+"%MD_PYTHON%" -B -u app.py
 if errorlevel 1 pause
