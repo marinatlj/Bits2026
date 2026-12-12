@@ -6,7 +6,7 @@ from .io_dicom import Volume
 from .labels import LabelTable
 
 
-def example():
+def example(*, graded=False):
     rng = np.random.default_rng(42)
     z, y, x = np.indices((24, 152, 300))
     table = LabelTable([
@@ -28,6 +28,8 @@ def example():
             area = ((u - cx + z/5) / rx)**2 + ((y - cy) / ry)**2 < 0.75 + 0.22*np.sin(z/8)
             image[area] = 110
             labels[area] = label + offset
+    # Synthetic bright focus for demonstrating the matched T1 contrast.
+    image[(labels == 6) & (y < 70)] = 180
     image += rng.normal(0, 6, image.shape)
     labels[(labels == 1) & (z == 10)] = 0
     confidence = np.full(x.shape, 0.91, dtype=np.float32)
@@ -39,7 +41,11 @@ def example():
     seg = {"labels": labels, "confidence": confidence, "tta_agree": agreement}
     regions = analysis.slice_regions(volume, labels, table)
     findings = analysis.muscle_findings(volume, seg, table, regions)
+    from .grading import grade_findings
+    volume.meta["synthetic"] = True
+    if graded:
+        grade_findings(volume, seg, findings, [])
     return {"volume": volume, "seg": seg, "regions": regions, "findings": findings,
-            "missing": [], "table": table, "fat": {1: [
+            "missing": [], "table": table, "fat": {} if graded else {1: [
                 {"slice": 12, "grade": "Ejemplo simulado · grado 2",
                  "basis": "Anotación ficticia para mostrar la trazabilidad del informe."}]}}

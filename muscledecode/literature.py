@@ -51,7 +51,7 @@ def automatic_rows(result, excluded):
     data = {}
     for f in result["findings"]:
         est = f.get("fat_infiltration") or {}
-        if f["status"] != "identificado" or est.get("grade") is None or f["side"] not in ("left", "right"):
+        if est.get("sensitivity") or f["status"] != "identificado" or est.get("grade") is None or f["side"] not in ("left", "right"):
             continue
         for row in est["evidence"]:
             k = row["slice"]
@@ -62,7 +62,8 @@ def automatic_rows(result, excluded):
     return data
 
 
-def paired_signal(pattern, data, jump):
+def paired_signal(pattern, data, jump, *, gaps=(), counts=None):
+    """Count each anatomical pair once. Pool neither sides nor separated runs."""
     pairs = defaultdict(list)
     for (side, k, a), (lab, x) in sorted(data.items()):
         if a not in pattern["higher"]:
@@ -71,28 +72,71 @@ def paired_signal(pattern, data, jump):
             match = data.get((side,k,b))
             if match:
                 lab2, y = match
-                pairs[side,a,b,lab,lab2].append((k,x,y))
+                pairs[a,b,side,lab,lab2].append((k,x,y))
     lines = []
-    for (side,a,b,lab,lab2), samples in pairs.items():
-        if len(samples) < 2:
-            continue
-        def avg(at, key):
-            return sum(100 * r[at][key] / r[at]["pixels"] for r in samples) / len(samples)
-        x, y = avg(1,"bright_pixels"), avg(2,"bright_pixels")
-        direction = "Diferencia sensible al umbral o sin separación"
-        if avg(1,"low_count") > avg(2,"high_count"):
-            direction = "Mismo sentido que el patrón"
-        elif avg(1,"high_count") < avg(2,"low_count"):
-            direction = "Sentido contrario al patrón"
-        links = " ".join(jump(lab,k,str(k)) + " / " + jump(lab2,k,str(k)) for k,_,_ in samples)
-        lines.append(f'<li>{SIDE_ES[side]} · {ES[a]} {x:.1f}% frente a {ES[b]} {y:.1f}% · {direction}'
-                     f'<details><summary>{len(samples)} cortes comunes · primer / segundo músculo</summary>{links}</details></li>')
+    outcomes = defaultdict(set)
+    for (a,b,side,lab,lab2), samples in sorted(pairs.items()):
+        runs = []
+        for k,x,y in samples:
+            if not runs or k != runs[-1][-1][0]+1 or (k <= len(gaps) and gaps[k-1]):
+                runs.append([])
+            runs[-1].append((k,x,y))
+        for run in runs:
+            if len(run)<2:
+                continue
+            def avg(at, key):
+                return sum(100 * r[at][key] / r[at]["pixels"] for r in run) / len(run)
+            x, y = avg(1,"bright_pixels"), avg(2,"bright_pixels")
+            # A single opposite slice vetoes a directional conclusion for this run.
+            def sign(r):
+                u,v = r[1:]
+                if u["low_count"]*v["pixels"] > v["high_count"]*u["pixels"]:
+                    return 1
+                if v["low_count"]*u["pixels"] > u["high_count"]*v["pixels"]:
+                    return -1
+                return 0
+            signs = {sign(r) for r in run}
+            val = next(iter(signs)) if len(signs)==1 else 0
+            outcomes[a,b].add(val)
+            direction = {1:"Mismo sentido que el patrón",-1:"Sentido contrario al patrón",0:"Sin separación estable"}[val]
+            links = " ".join(jump(lab,k,str(k)) + " / " + jump(lab2,k,str(k)) for k,_,_ in run)
+            lines.append(f'<li>{SIDE_ES[side]} · {ES[a]} {x:.1f}% frente a {ES[b]} {y:.1f}% · {direction}'
+                         f'<details><summary>Cortes {run[0][0]}–{run[-1][0]} · primer / segundo músculo</summary>{links}</details></li>')
+    total = len(pattern["higher"])*len(pattern["lower"])
+    agree = sum(s=={1} for s in outcomes.values())
+    opposite = sum(s=={-1} for s in outcomes.values())
+    if counts is not None:
+        counts.update(total=total, covered=len(outcomes), agree=agree, opposite=opposite,
+                      uncertain=len(outcomes)-agree-opposite)
+    missing = [f"{ES[a]} / {ES[b]}" for a in pattern["higher"] for b in pattern["lower"] if (a,b) not in outcomes]
     if not lines:
         return ""
+    absent = ("<p>Sin datos suficientes para comparar · " + ", ".join(missing) + "</p>") if missing else ""
     return ('<details class="md-auto"><summary>Señal T1 automática · sin revisión médica</summary>'
-            '<p>Media del porcentaje de píxeles brillantes en los mismos cortes, con igual peso por corte. '
-            'Se requieren dos o más cortes por lado. El sentido se muestra solo si los intervalos al variar el umbral no se solapan. '
-            'No es una medición Dixon ni una estimación de riesgo.</p><ul>' + "".join(lines) + "</ul></details>")
+            '<p>Media del porcentaje de píxeles brillantes en cortes comunes. '
+            'Se exige separación estable al variar el umbral en cada corte del tramo.</p><ul>'
+            + "".join(lines) + "</ul>" + absent + "</details>")
+
+
+def overview(records):
+    rows = []
+    for code, stats in records:
+        n = stats["total"]
+        if not n:
+            rows.append(f'<tr><th>{code}</th><td colspan="5">Solo referencia descriptiva</td></tr>')
+            continue
+        covered = stats["covered"]
+        rows.append(f'<tr><th>{code}</th><td>{stats["agree"]}</td><td>{stats["opposite"]}</td>'
+                    f'<td>{stats["uncertain"]}</td><td>{n-covered}</td><td>{covered}/{n}</td></tr>')
+    return """<details class="md-matrix" open><summary>Comparación exploratoria de patrones · señal T1</summary>
+    <p>Se cuenta cada pareja muscular una vez, aunque aparezca en ambos lados.
+    Se necesitan al menos dos cortes contiguos del mismo lado, sin saltos de adquisición.
+    Se excluyen grados inestables. Si los lados o tramos difieren, la pareja queda indeterminada.
+    La cobertura indica parejas observadas sobre las codificadas en cada ficha.</p>
+    <div style="overflow:auto"><table><thead><tr><th>Grupo</th><th>Coinciden</th><th>Contradicen</th>
+    <th>Indeterminadas</th><th>Sin datos</th><th>Cobertura</th></tr></thead><tbody>""" + "".join(rows) + """
+    </tbody></table></div><p>Los grupos tienen distinto número de parejas y comparten músculos.
+    Los recuentos no son probabilidades ni permiten ordenar diagnósticos. Consulte las fichas para revisar cada tramo.</p></details>"""
 
 
 def panel(result, jump, excluded=()):
@@ -102,13 +146,13 @@ def panel(result, jump, excluded=()):
     auto = automatic_rows(result, excluded)
     if auto and not data:
         intro = "Contrastes exploratorios de señal T1, separados de los grados revisados."
-    blocks = []
+    blocks, records = [], []
     for p in PATTERNS:
         def names(key):
             return ", ".join(ES[m] for m in p[key]) or "Sin contraste individual codificado"
 
-        refs = " · ".join(escape(s["file"]) + " (PDF, pág. " + ", ".join(map(str, s["pages"])) + ")"
-                          for s in p["sources"])
+        refs = "<br>".join(escape(s["file"]) + " (PDF, pág. " + ", ".join(map(str, s["pages"])) + ")"
+                          + (" · " + escape(s["note"]) if s.get("note") else "") for s in p["sources"])
         rows = []
         for side, k, lab, a, x, lab2, b, y, direction in contrasts(p, data):
             first = jump(lab, k, f"{ES[a]} · {x}")
@@ -117,14 +161,17 @@ def panel(result, jump, excluded=()):
         summary = ("<details><summary>Contrastes observados · Mercuri 0–4</summary><ul>"
                    + "".join(rows) + "</ul></details>" if rows else
                    "<small>Sin comparación individual disponible.</small>")
-        automatic = paired_signal(p, auto, jump)
+        stats = {}
+        automatic = paired_signal(p, auto, jump, gaps=result["volume"].meta.get("gap_after", []), counts=stats)
+        records.append((p["code"],stats))
         if automatic and not rows:
             summary = ""
         blocks.append(f"""<details class="md-pattern"><summary>{escape(p['code'])} · {escape(p['title'])}</summary>
         <p><b>Mayor afectación descrita</b> · {names('higher')}</p>
         <p><b>Preservación relativa</b> · {names('lower')}</p>
         <p>{escape(p['context'])}</p><p><small>{refs}</small></p>{summary}{automatic}</details>""")
-    return f"""<details class="md-literature"><summary>Patrones publicados · {len(blocks)} grupos</summary>
+    matrix = overview(records) if any("fat_infiltration" in f for f in result["findings"]) else ""
+    return matrix + f"""<details class="md-literature"><summary>Patrones publicados · {len(blocks)} grupos</summary>
     <p>{intro} Los patrones se solapan. Esta selección bibliográfica no está validada como
     clasificador y no estima probabilidades. La ausencia de una medición no implica preservación.</p>
     {''.join(blocks)}</details>"""

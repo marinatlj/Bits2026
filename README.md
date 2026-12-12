@@ -28,7 +28,7 @@ Todo se hace **en memoria**: no se guardan imágenes, máscaras ni informes. La 
 ## Visor de explicabilidad en el equipo local
 
 Con el entorno de este portátil ya instalado, ejecuta `Joel-local.cmd` y abre
-`http://127.0.0.1:7868`. El lanzador utiliza `third_party/joel`, la configuración
+`http://127.0.0.1:7869`. El lanzador utiliza `third_party/joel`, la configuración
 local `third_party/offline/sitecustomize.py`, pesos locales y lotes de un corte.
 Estos recursos locales no forman parte del repositorio.
 

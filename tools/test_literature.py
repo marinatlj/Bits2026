@@ -42,6 +42,32 @@ class LiteratureTests(unittest.TestCase):
         self.assertFalse(lib.paired_signal(self.pattern, lib.automatic_rows(self.r,[12]), ex._jump))
         self.assertNotIn("Mercuri 0–4", lib.panel(self.r, ex._jump))
 
+    def test_one_vote_per_pair(self):
+        def row(n):
+            return dict(pixels=100, bright_pixels=n, low_count=n-1, high_count=n+1)
+        data = {}
+        for side in ("left", "right"):
+            for k in (0,1):
+                data[side,k,"vastus lateralis"] = 6,row(20)
+                data[side,k,"rectus femoris"] = 4,row(5)
+        tally = {}
+        lib.paired_signal(self.pattern,data,ex._jump,counts=tally)
+        self.assertEqual((tally["covered"],tally["agree"]), (1,1))
+        data["right",0,"rectus femoris"] = 4,row(50)
+        lib.paired_signal(self.pattern,data,ex._jump,counts=tally)
+        self.assertEqual((tally["agree"],tally["uncertain"]), (0,1))
+        lib.paired_signal(self.pattern,data,ex._jump,counts=tally,gaps=[True,False])
+        self.assertEqual(tally["covered"],0)
+
+    def test_unstable_excluded(self):
+        r = example(graded=True)
+        r["profiles"] = ex.build_profiles(r)
+        self.assertIn('md-matrix',ex.report(r))
+        self.assertTrue(lib.automatic_rows(r,[]))
+        for f in r["findings"]:
+            f["fat_infiltration"]["sensitivity"] = ["revisar"]
+        self.assertFalse(lib.automatic_rows(r,[]))
+
     def test_incompatible(self):
         for key, value in [("slice", 11), ("scale", "PDFF"), ("grade", 5), ("grade", False),
                            ("basis", ""), ("reviewed", False)]:

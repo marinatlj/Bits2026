@@ -108,6 +108,12 @@ class FatGradingTest(unittest.TestCase):
         result = self.grade()
         self.assertEqual((result["grade"], result["grade_range"]), (2, (1, 2)))
 
+    def test_influential_slice(self):
+        self.vol.data[0,24:34,22:32] = 60
+        estimate = self.grade()
+        self.assertIn(0, estimate["influential"])
+        self.assertTrue(estimate["sensitivity"])
+
     def test_pdff_remains_available_with_poor_t1_contrast(self):
         pdff = np.where(self.vol.data == 160, 80., 10.).astype(np.float32)
         self.vol.data[self.vol.data > 0] = 60

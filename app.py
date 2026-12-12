@@ -127,7 +127,7 @@ def run(root, series, use_ts, pdff_path="", pdff_percent=True, progress=gr.Progr
 
 
 def run_example():
-    return present(dict(example(), demo=True), "### Ejemplo sintético · máscaras y mediciones simuladas")
+    return present(dict(example(graded=True), demo=True), "### Ejemplo sintético · máscaras y mediciones simuladas")
 
 
 def present(res, md):

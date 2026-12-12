@@ -1,6 +1,6 @@
 # Patrones publicados de RM muscular
 
-Primera selección manual de 11 PDF del directorio Información. Las fichas de
+Primera selección manual de 20 PDF del directorio Información. Las fichas de
 `muscledecode/patterns.json` resumen grupos y subtipos, con rutas relativas, SHA-256
 y páginas del PDF numeradas desde 1. No contienen copias de los artículos.
 Las listas indican afectación mayor y menor **relativa** en las cohortes descritas.
@@ -18,7 +18,7 @@ grado. No se convierte el grado global en una anotación por corte.
 El visor muestra la señal brillante en amarillo y los bordes recuperados en cian.
 No se recuperan huecos usando vecinos separados por saltos de adquisición.
 Los contrastes automáticos usan la media de porcentajes por corte, con igual
-peso por corte, en al menos dos cortes comunes del mismo lado con controles
+peso por corte, en al menos dos cortes contiguos comunes del mismo lado con controles
 de identificación, confianza y acuerdo. Solo se indica el sentido si las bandas
 de sensibilidad al umbral quedan separadas. No se interpreta el recuento de
 comparaciones como probabilidad o diagnóstico. Los contrastes no sustituyen
@@ -29,6 +29,24 @@ de geometría no demuestra por sí sola el registro anatómico. Para validar el
 conjunto adulto por separado, usar tools/eval_dixon.py --root con la carpeta
 extraída o definir MD_ADULT_VALIDATION antes de iniciar el visor. Se conserva
 tools/eval_myosegmentum.py para el benchmark de segmentación de Joel.
+
+### Estabilidad y cobertura
+
+El grado central queda visible. Se marca para revisión si cambia al mover el
+umbral, retirar un píxel periférico, omitir un corte o recuperar el contorno.
+Esas estimaciones quedan fuera de la tabla automática. Cada par muscular
+cuenta una vez. Los tramos separados por saltos de adquisición se analizan
+por separado. Solo se indica un sentido cuando coincide en todos los cortes
+de cada tramo válido y entre lados disponibles. La comparación queda
+indeterminada ante discrepancias o bandas solapadas. Los datos ausentes
+se muestran aparte. Un solo lado puede aportar evidencia. Los recuentos
+no son independientes y no se ordenan como diagnósticos.
+
+Para reproducir el control de adultos, ejecutar
+`third_party/joel/Scripts/python -B tools/check_adults.py RUTA_ZIP --proxy`.
+Solo admite el paquete público indicado. La suma de señales Dixon por índice
+es exploratoria, sin registro físico garantizado. Se usan máscaras manuales.
+El código de salida comprueba la reproducción del CSV, no la validez clínica.
 
 ## Grados revisados independientes
 

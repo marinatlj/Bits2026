@@ -145,9 +145,13 @@ def _measure_slice(image: np.ndarray, mask: np.ndarray, area: int, k: int,
         return None
     threshold, delta = calibration
     bright = int(np.count_nonzero(samples >= threshold))
+    # Perturb the contour by one pixel to detect peripheral signal dependence.
+    core = image[ndimage.binary_erosion(mask)]
+    core = core[np.isfinite(core)]
     return {
         "slice": k, "threshold": threshold, "pixels": int(samples.size), "bright_pixels": bright,
         "bright_pct": 100 * bright / samples.size,
+        "core_pixels": int(core.size), "core_bright": int(np.count_nonzero(core >= threshold)),
         "low_count": int(np.count_nonzero(samples >= threshold + delta)),
         "high_count": int(np.count_nonzero(samples >= threshold - delta)),
         "recovered_pixels": int(np.isfinite(image.flat[added]).sum()) if added is not None else 0,
@@ -165,13 +169,29 @@ def _estimate(rows: list[dict], expected: int, min_slices: int, *, rejected_hole
     if len(rows) < min_slices or pixels < MIN_SLICE_COVERAGE * expected:
         reason = ("huecos demasiado grandes o sin respaldo en cortes vecinos" if rejected_holes
                   else "contraste o cobertura insuficientes en los cortes útiles")
-        return _empty_estimate(reason)
+        return _empty_estimate(f"{reason} ({len(rows)} cortes útiles, {pixels/max(1,expected):.0%} de píxeles cubiertos)")
     percent = 100 * sum(row["bright_pixels"] for row in rows) / pixels
     best = min(rows, key=lambda row: (abs(row["bright_pct"] - percent), -row["pixels"]))
     low_grade = _grade(100 * sum(row["low_count"] for row in rows) / pixels)
     high_grade = _grade(100 * sum(row["high_count"] for row in rows) / pixels)
+    grade = _grade(percent)
+    core_n = sum(r["core_pixels"] for r in rows)
+    core_pct = 100 * sum(r["core_bright"] for r in rows) / core_n if core_n else None
+    flags = []
+    if low_grade != high_grade:
+        flags.append("el grado cambia al variar el umbral")
+    if core_pct is None:
+        flags.append("sin interior para verificar el contorno")
+    elif _grade(core_pct) != grade:
+        flags.append("el grado cambia al retirar un píxel del borde")
+    bright = sum(r["bright_pixels"] for r in rows)
+    influential = [r["slice"] for r in rows if pixels > r["pixels"] and
+                   _grade(100*(bright-r["bright_pixels"])/(pixels-r["pixels"])) != grade]
+    if influential:
+        flags.append("el grado depende de un corte individual")
     return {
-        "grade": _grade(percent), "bright_pct": percent, "reason": None,
+        "sensitivity": flags, "influential": influential, "core_pct": core_pct,
+        "coverage": pixels/max(1,expected), "grade": grade, "bright_pct": percent, "reason": None,
         "evidence_slice": best["slice"], "evidence": rows, "grade_range": (low_grade, high_grade),
         "recovered_pixels": sum(row["recovered_pixels"] for row in rows),
     }
@@ -266,6 +286,8 @@ def grade_findings(vol: Volume, seg: dict, findings: list[dict], missing: list[d
             result["original_pct"] = original["bright_pct"]
         result.update(_estimate(assessed[label], expected_pixels[label], min_slices,
                                 rejected_holes=bool(excluded_holes[label])))
+        if automatic and result["grade"] is not None and result["recovered_pixels"] and original["grade"] != result["grade"]:
+            result["sensitivity"].append("la corrección del contorno modifica la estimación")
         if pdff is not None:
             rows = quantitative[label]
             valid_pixels = sum(row["pixels"] for row in rows)

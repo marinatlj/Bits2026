@@ -77,6 +77,12 @@ def _fat(result, label, active=None):
                          f'{est["bright_pct"]:.1f}% de píxeles brillantes en {len(est["evidence"])} cortes. '
                          f'Rango al variar el umbral {lo}–{hi}. '
                          f'{_jump(label,k,f"Corte representativo · {k}")}</span>')
+            if est.get("sensitivity"):
+                lines.append("<b>Revisar antes de interpretar</b> · " + ". ".join(est["sensitivity"]) + ".")
+                if est["influential"]:
+                    lines.append("Cortes influyentes " + " ".join(_jump(label,i,str(i)) for i in est["influential"]))
+            if est.get("core_pct") is not None:
+                lines.append(f'Interior {est["core_pct"]:.1f}% brillante · cobertura {est["coverage"]:.1%}.')
             if est["recovered_pixels"]:
                 lines.append(f'Antes de completar el contorno {est["original_pct"]:.1f}%.' if est["original_pct"] is not None
                              else "Sin estimación previa a la corrección del contorno.")
@@ -288,7 +294,7 @@ def report(result):
         valid = [e for e in estimates if e["grade"] is not None]
         dist = " · ".join(f"G{i} ({sum(e['grade']==i for e in valid)})" for i in range(5))
         fat = (f"<br><b>Infiltración estimada en T1 · Mercuri modificado</b> · {len(valid)} de {len(estimates)} "
-               f"detecciones evaluables. {dist}.<br>Grado global por músculo y lado. La señal brillante es una aproximación, "
+               f"detecciones evaluables. {sum(bool(e.get('sensitivity')) for e in valid)} requieren revisar la estabilidad. {dist}.<br>Grado global por músculo y lado. La señal brillante es una aproximación, "
                "no una fracción grasa cuantitativa. Seleccione Señal T1 para revisar el corte representativo.")
     return f"""<section class="md-evidence md-report">
     <h2>Informe de RM muscular · {src}</h2>
