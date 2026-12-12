@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from muscledecode import analysis  # noqa: E402
 from muscledecode.io_dicom import find_series, read_series  # noqa: E402
 from muscledecode.labels import REGION_ES  # noqa: E402
+from muscledecode.phantom import REFERENCE as PHANTOM_REF, make_phantom  # noqa: E402
 from muscledecode.pipeline import analyse_volume  # noqa: E402
 from muscledecode.render import label_color, render_slice  # noqa: E402
 from muscledecode.segment import MuscleMapSegmenter  # noqa: E402
@@ -42,6 +43,7 @@ def model():
 
 
 STATUS_ICON = {"identificado": "✅", "dudoso": "⚠️", "no evaluable": "⛔"}
+SYNTH = "★ Fantoma sintético (demo pública, sin datos de pacientes)"
 
 
 def list_series(root):
@@ -49,8 +51,8 @@ def list_series(root):
         s = find_series(root)
     except Exception:
         s = []
-    rel = [os.path.relpath(x, root) for x in s]
-    return gr.update(choices=rel, value=rel[0] if rel else None)
+    rel = [SYNTH] + [os.path.relpath(x, root) for x in s]
+    return gr.update(choices=rel, value=rel[1] if len(rel) > 1 else SYNTH)
 
 
 def findings_df(res):
@@ -73,7 +75,14 @@ def findings_df(res):
 def run(root, series, use_ts, progress=gr.Progress()):
     if not series:
         raise gr.Error("Elige una serie")
-    vol = read_series(os.path.join(root, series))
+    ref = None
+    if series == SYNTH:
+        vol, ref = make_phantom(model().table)
+    else:
+        try:
+            vol = read_series(os.path.join(root, series))
+        except ValueError as e:  # SeriesError: invalid series, explained to the user
+            raise gr.Error(f"Serie no válida: {e}")
     progress(0.05, desc="Segmentando (MuscleMap, multiescala + espejo)…")
     res = analyse_volume(vol, model(), use_totalseg=use_ts,
                          progress=lambda f: progress(0.05 + 0.6 * f, desc="Segmentando…"))
@@ -91,6 +100,19 @@ def run(root, series, use_ts, progress=gr.Progress()):
           f"**Trazabilidad** — modelo: {prov['segmentation_model']}; verificación cruzada: {prov['cross_check']}; ensemble: {prov['tta']}; "
           f"dispositivo {prov['device']}; tiempos {prov['seconds']}; umbrales {prov['thresholds']}\n\n"
           f"**Elección de escala (adaptación al tamaño del niño)**\n\n| escala | cobertura | confianza | nº etiquetas | puntuación |\n|---|---|---|---|---|\n{scales_md}\n")
+    warns = vol.meta.get("warnings", [])
+    if warns:
+        md += "\n**⚠️ Avisos de la serie**\n" + "\n".join(f"- {w}" for w in warns) + "\n"
+    if ref is not None:  # synthetic phantom: compare with its invented reference
+        lab = res["seg"]["labels"]
+        rows = []
+        for anat, side in PHANTOM_REF.values():
+            v = model().table.values_for(anat, side)[0]
+            a, b = lab == v, ref == v
+            rows.append(f"| {model().table.name_es(v)} | {2 * (a & b).sum() / max(1, a.sum() + b.sum()):.2f} |")
+        md += ("\n**Fantoma sintético (adaptado del prototipo de Marc)** — anatomía inventada y simplificada; "
+               "sirve para enseñar el flujo sin datos de pacientes, no como medida de precisión.\n\n"
+               "| músculo de referencia | Dice |\n|---|---|\n" + "\n".join(rows) + "\n")
     choices = [("(ninguno)", -1)] + [(f"{res['numbers'][f['label']]}. {f['name_es']}", f["label"])
                                      for f in res["findings"] if not f["is_bone"]]
     k = vol.n_slices // 2
@@ -115,8 +137,14 @@ def draw(res, k, show_grid, grid_n, highlight, show_unc, contours):
         f"<span style='display:inline-block;margin:2px 6px;'><span style='background:rgb{label_color(v)};"
         f"display:inline-block;width:10px;height:10px;'></span> {n}. {model().table.name_es(v)}</span>"
         for v, n in res["numbers"].items() if (lab == v).any())
+    gaps = vol.meta.get("gap_after") or []
+    gap_note = ""
+    if k < len(gaps) and gaps[k]:
+        gap_note += f" · <span style='color:#e67e22'>⚠️ salto de {vol.meta['spacing_to_next_mm'][k]} mm hasta el corte siguiente</span>"
+    if 0 < k <= len(gaps) and gaps[k - 1]:
+        gap_note += f" · <span style='color:#e67e22'>⚠️ salto de {vol.meta['spacing_to_next_mm'][k - 1]} mm desde el corte anterior</span>"
     html = (f"<div><b>Corte {k}</b> · z = {r['z_mm']} mm · región: <b>{r['region_es']}</b> "
-            f"(áreas muscular por región mm²: {r['scores_mm2']})</div>"
+            f"(áreas muscular por región mm²: {r['scores_mm2']}){gap_note}</div>"
             f"<img src='{uri}' style='max-width:100%;image-rendering:pixelated;'/>"
             f"<div style='font-size:12px'>{legend}</div>"
             f"<div style='font-size:11px;color:#888'>Convención radiológica: derecha del paciente a la izquierda de la imagen."
@@ -146,8 +174,8 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
     state = gr.State(None)
     with gr.Row():
         root = gr.Textbox(value=DEFAULT_ROOT, label="Carpeta de casos (solo lectura)", scale=3)
-        _init = [os.path.relpath(x, DEFAULT_ROOT) for x in find_series(DEFAULT_ROOT)] if os.path.isdir(DEFAULT_ROOT) else []
-        series = gr.Dropdown(label="Serie", choices=_init, value=_init[0] if _init else None,
+        _init = [SYNTH] + ([os.path.relpath(x, DEFAULT_ROOT) for x in find_series(DEFAULT_ROOT)] if os.path.isdir(DEFAULT_ROOT) else [])
+        series = gr.Dropdown(label="Serie", choices=_init, value=_init[1] if len(_init) > 1 else SYNTH,
                              allow_custom_value=True, scale=3)
         use_ts = gr.Checkbox(value=True, label="Verificación cruzada con TotalSegmentator", scale=1)
         go = gr.Button("Analizar", variant="primary", scale=1)

@@ -181,6 +181,20 @@ class MuscleMapSegmenter:
                 "scale_table": scale_table}
 
 
+def _disable_totalseg_stats(home: Path):
+    """Offline rule: TotalSegmentator posts run metadata to its server unless disabled."""
+    cfg = home / "config.json"
+    try:
+        data = json.loads(cfg.read_text()) if cfg.exists() else {}
+        if data.get("send_usage_stats", True):
+            data["send_usage_stats"] = False
+            data.setdefault("statistics_disclaimer_shown", True)
+            cfg.parent.mkdir(parents=True, exist_ok=True)
+            cfg.write_text(json.dumps(data, indent=4))
+    except Exception as e:  # never block the analysis because of this
+        print("could not disable TotalSegmentator usage stats:", e)
+
+
 def totalseg_crosscheck(vol: Volume, device: str = "gpu", fast: bool = True, scale: float = 1.0) -> dict | None:
     """Run TotalSegmentator total_mr in memory. TotalSegmentator uses a temp directory
     internally; we point it to a private dir under TMPDIR and remove it afterwards."""
@@ -190,6 +204,7 @@ def totalseg_crosscheck(vol: Volume, device: str = "gpu", fast: bool = True, sca
     except Exception:
         return None
     os.environ.setdefault("TOTALSEG_HOME_DIR", str(ROOT / "models" / "totalseg"))
+    _disable_totalseg_stats(Path(os.environ["TOTALSEG_HOME_DIR"]))
     tmp = tempfile.mkdtemp(prefix="md_ts_")
     old = tempfile.tempdir
     tempfile.tempdir = tmp

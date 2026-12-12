@@ -26,6 +26,10 @@ class Volume:
         return self.data.shape[0]
 
     def slice_z_mm(self, k: int) -> float:
+        """Real slice position (from DICOM headers) when known, so gaps are not hidden."""
+        pos = self.meta.get("positions_mm")
+        if pos is not None and len(pos) == self.n_slices:
+            return float(pos[k])
         return float((self.affine @ np.array([0, 0, k, 1.0]))[2])
 
 
@@ -49,14 +53,71 @@ def find_series(root: str) -> list[str]:
     return sorted(out)
 
 
+class SeriesError(ValueError):
+    """The folder is not a usable single axial MR series (message in Spanish, for the UI)."""
+
+
+def validate_series(files: list[str], n_series_in_folder: int = 1) -> dict:
+    """Header-only checks before reading pixels (adapted from Marc's prototype series.py).
+
+    Errors (SeriesError): not MR, multi-frame, mixed series, non-axial, inconsistent
+    matrix/spacing/orientation, duplicate slice positions.
+    Returns positions along the slice normal (ascending, as SimpleITK orders them), the
+    spacing to the next slice, a gap flag per slice and human-readable warnings."""
+    import pydicom
+    if not files:
+        raise SeriesError("No se encontraron cortes DICOM.")
+    hdrs = [pydicom.dcmread(f, stop_before_pixels=True) for f in files]
+    if any(str(getattr(h, "Modality", "MR")) != "MR" for h in hdrs):
+        raise SeriesError("Se necesita una serie de RM (Modality distinto de MR).")
+    if any(int(getattr(h, "NumberOfFrames", 1) or 1) != 1 for h in hdrs):
+        raise SeriesError("Se necesita una serie con un corte por archivo (multiframe no soportado).")
+    if len({str(getattr(h, "SeriesInstanceUID", "")) for h in hdrs}) != 1:
+        raise SeriesError("La selección mezcla cortes de varias series.")
+    first = hdrs[0]
+    ori = np.asarray(first.ImageOrientationPatient, float).reshape(2, 3)
+    normal = np.cross(ori[0], ori[1])
+    if abs(normal[2]) < 0.95:
+        raise SeriesError("La serie debe ser axial.")
+    if normal[2] < 0:
+        normal = -normal
+    shape = (first.Rows, first.Columns)
+    spacing = np.asarray(first.PixelSpacing, float)
+    pos = []
+    for h in hdrs:
+        if (h.Rows, h.Columns) != shape or not np.allclose(np.asarray(h.PixelSpacing, float), spacing):
+            raise SeriesError("Los cortes de la serie tienen matrices o espaciados distintos.")
+        if not np.allclose(np.asarray(h.ImageOrientationPatient, float), ori.ravel(), atol=0.005):
+            raise SeriesError("Los cortes de la serie tienen orientaciones distintas.")
+        pos.append(float(np.asarray(h.ImagePositionPatient, float) @ normal))
+    pos = np.sort(np.array(pos))
+    d = np.diff(pos)
+    if len(d) and np.any(d < 0.05):
+        raise SeriesError("La serie contiene cortes duplicados o varias secuencias en la misma posición.")
+    med = float(np.median(d)) if len(d) else 0.0
+    gap_after = np.r_[d > 1.5 * med, False] if len(d) else np.array([False])
+    warnings = []
+    if n_series_in_folder > 1:
+        warnings.append(f"La carpeta contiene {n_series_in_folder} series; se analiza solo la primera.")
+    for k in np.flatnonzero(gap_after):
+        warnings.append(f"Salto de {d[k]:.1f} mm entre los cortes {k} y {k + 1} (espaciado habitual {med:.1f} mm): "
+                        "la anatomía intermedia no está cubierta.")
+    return {"positions_mm": pos.round(2).tolist(), "spacing_to_next_mm": np.r_[d, np.nan].round(2).tolist(),
+            "gap_after": gap_after.tolist(), "median_spacing_mm": round(med, 2), "warnings": warnings,
+            "monochrome1": str(getattr(first, "PhotometricInterpretation", "")) == "MONOCHROME1"}
+
+
 def read_series(path: str) -> Volume:
     reader = sitk.ImageSeriesReader()
     ids = reader.GetGDCMSeriesIDs(path)
-    files = reader.GetGDCMSeriesFileNames(path, ids[0]) if ids else reader.GetGDCMSeriesFileNames(path)
+    files = list(reader.GetGDCMSeriesFileNames(path, ids[0]) if ids else reader.GetGDCMSeriesFileNames(path))
+    check = validate_series(files, n_series_in_folder=len(ids))
     reader.SetFileNames(files)
     img = reader.Execute()
     data = sitk.GetArrayFromImage(img).astype(np.float32)
-    meta = {"n_files": len(files)}
+    if check["monochrome1"]:  # inverted grey scale -> standard MONOCHROME2 look
+        data = data.max() + data.min() - data
+    meta = {"n_files": len(files), **check}
     try:  # header-only read of the first file for descriptive tags
         import pydicom
         ds = pydicom.dcmread(files[0], stop_before_pixels=True)

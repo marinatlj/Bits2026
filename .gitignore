@@ -17,3 +17,6 @@ __pycache__/
 # Run outputs (aggregate metrics / logs stay out of the repo until reviewed)
 results/
 logs/
+
+# Public benchmark archives (large; download them, do not commit)
+*.zip
