@@ -18,7 +18,9 @@ def build_profiles(result):
         points = {}
         for k in finding["slices"]:
             mask = seg["labels"][k] == label
+            y, x = np.nonzero(mask)
             points[k] = {
+                "center": np.array([x.mean(), y.mean()]) * result["volume"].spacing[:2],
                 "area": float(mask.sum()) * pixel_area / 100,
                 "confidence": float(seg["confidence"][k][mask].mean(dtype=np.float64)),
                 "agreement": float(seg["tta_agree"][k][mask].mean(dtype=np.float64)),
@@ -126,16 +128,17 @@ def evidence(result, label, active):
     return f"""
     <section class="md-evidence">
       <h3>{escape(finding["name_es"])} · {escape(finding["status"])}</h3>
-      <p>{escape(". ".join(finding["reasons"]))}</p>
+      <p>{_reason(finding)}</p>
       <p>Serie · {len(points)} de {count} cortes · confianza media {finding["mean_confidence"]:.1%}
       · acuerdo medio {finding["tta_agreement"]:.1%}</p>
       <p>{" · ".join(checks)}</p>
       <p><b>Corte {active}</b> · {detail}</p>
+      <p>{_comparison(result,label,active)}</p>
       {charts}
       <small>Pulsa una barra para abrir el corte. Naranja indica valores bajo el umbral.
       El área se muestra respecto al máximo del músculo.</small>
       <p>{_jump(label, peak, f"Área máxima · {peak}")} {_jump(label, weakest, f"Menor acuerdo · {weakest}")}</p>
-      <p>{"<br>".join(acquisition)}</p><p>{gap_note}</p><p>{change_note}</p>
+      <p>{"<br>".join(acquisition)}</p><p>{gap_note}</p><p>{change_note}</p><p>{_continuity(result,label)}</p>
       <details><summary>Cómo se interpreta</summary>
       La confianza resume la puntuación del modelo en la máscara.
       El acuerdo mide cuántas variantes de escala y espejo coinciden con la etiqueta final.
@@ -146,19 +149,127 @@ def evidence(result, label, active):
     </section>"""
 
 
+def _reason(f):
+    reasons = []
+    if f["status"] == "no evaluable":
+        reasons.append(f'El {f["fov_edge_fraction"]:.1%} de la máscara toca el borde. Compruebe el campo de visión.')
+    if f["side_check"] is False:
+        reasons.append("Revise el lado asignado frente al músculo contralateral.")
+    if f["mean_confidence"] < analysis.CONF_OK:
+        reasons.append(f'La confianza media es del {f["mean_confidence"]:.1%}, por debajo del {analysis.CONF_OK:.0%}.')
+    if f["tta_agreement"] < analysis.TTA_OK:
+        reasons.append(f'Las predicciones coinciden en un {f["tta_agreement"]:.1%} de media. El umbral de revisión es {analysis.TTA_OK:.0%}.')
+    if f["totalseg_dice"] is not None and f["totalseg_dice"] < 0.3:
+        reasons.append(f'Los modelos delimitan zonas distintas (Dice {f["totalseg_dice"]:.2f}, umbral 0,30).')
+    if f["n_slices"] == 1:
+        reasons.append("Solo hay un corte con detección suficiente. No se puede verificar la continuidad.")
+    return " ".join(reasons) or "La identificación supera los controles automáticos disponibles."
+
+
+def _continuity(result, label):
+    points = result["profiles"][label]
+    gaps = result["volume"].meta.get("gap_after", [])
+    pairs = [k for k in points if k-1 in points and not (k <= len(gaps) and gaps[k-1])]
+    if not pairs:
+        return "Sin pares de cortes contiguos comparables."
+    measures = [
+        ("Desplazamiento del centro en el plano", lambda a,b: np.linalg.norm(a["center"]-b["center"]), "mm"),
+        ("Cambio de confianza", lambda a,b: abs(a["confidence"]-b["confidence"])*100, "puntos porcentuales"),
+    ]
+    lines = []
+    for title, metric, unit in measures:
+        value, k = max((metric(points[j],points[j-1]),j) for j in pairs)
+        lines.append(f'{title} · {value:.1f} {unit} entre {_jump(label,k-1,str(k-1))} y {_jump(label,k,str(k))}')
+    return "Máximos entre cortes contiguos<br>" + "<br>".join(lines)
+
+
+def _comparison(result, label, active):
+    other = result["table"].mirror(label)
+    points = result["profiles"]
+    if other == label or active not in points[label] or active not in points.get(other, {}):
+        return "Comparación bilateral no disponible en este corte."
+    name = result["table"].name_es(other)
+    area = points[other][active]["area"]
+    return f'En el mismo corte · {_jump(other, active, name)} {area:.2f} cm². Compare los contornos antes de interpretar una diferencia.'
+
+
+def audit(result, html):
+    """Check rendered rows and their targets against the segmentation, not clinical accuracy."""
+    import re
+    from collections import Counter
+    expected = Counter(str(f["label"]) for f in result["findings"] if not f["is_bone"])
+    expected["missing"] = len(result["missing"])
+    seen = Counter(re.findall(r'data-finding="([^"]+)"', html))
+    targets = re.findall(r'data-label="(-?\d+)" data-slice="(\d+)"', html)
+    invalid = 0
+    for label, index in targets:
+        label, index = int(label), int(index)
+        if not 0 <= index < result["volume"].n_slices or (label != -1 and label not in result["profiles"]):
+            invalid += 1
+    for label, peak in re.findall(r'data-peak="(\d+),(\d+)"', html):
+        if (label, peak) not in targets:
+            invalid += 1
+    for label, index in re.findall(r'data-peak="(\d+),(\d+)"', html):
+        pts = result["profiles"].get(int(label), {})
+        if int(index) not in pts or pts[int(index)]["area"] != max(p["area"] for p in pts.values()):
+            invalid += 1
+    return sum((expected-seen).values()), sum((seen-expected).values()), invalid, len(targets)
+
+
 def report(result):
-    rows = []
-    for f in result["findings"]:
-        if f["is_bone"]:
-            continue
+    muscles = [f for f in result["findings"] if not f["is_bone"]]
+    n = result["volume"].n_slices
+    flat = [k for k, image in enumerate(result["volume"].data)
+            if not np.isfinite(image).all() or image.max() == image.min()]
+    quality = ("Cortes sin contraste o con valores no válidos. No evaluables " +
+               " ".join(_jump(-1,k,str(k)) for k in flat)) if flat else ""
+    groups = {"No evaluables": [], "Revisar identificación o continuidad": [], "Superan los controles disponibles": []}
+    for f in muscles:
         label, k = f["label"], f["best_slice"]
-        rows.append(f'<li><b>{escape(f["name_es"])}</b> · {escape(f["status"])} · '
-                    f'{escape(". ".join(f["reasons"]))}. '
-                    f'{f["n_slices"]} cortes · {_jump(label, k, f"Área máxima · corte {k}")}'
-                    f'{_fat(result, label)}</li>')
-    for missing in result["missing"]:
-        covered = [r["slice"] for r in result["regions"] if r["region"] == missing["region"]]
-        link = _jump(-1, covered[len(covered)//2], "Ver región") if covered else ""
-        rows.append(f'<li><b>{escape(missing["name_es"])}</b> · No evaluable. '
-                    f'Sin detección suficiente en la región prevista. {link}</li>')
-    return '<section class="md-evidence"><ul>' + "".join(rows) + "</ul></section>"
+        pts = result["profiles"][label]
+        weak = min(pts, key=lambda j: pts[j]["agreement"])
+        gaps = [j for j in range(min(pts),max(pts)+1) if j not in pts]
+        compromised = any(k in pts for k in flat)
+        group = (0 if f["status"] == "no evaluable" or compromised else
+                 1 if f["status"] == "dudoso" or gaps or len(pts)==1 else 2)
+        links = (f'<span data-peak="{label},{k}">{_jump(label,k,f"Área máxima · {k}")}</span> '
+                 f'{_jump(label, weak, f"Menor acuerdo · {weak}")}')
+        if gaps:
+            links += " " + _jump(label,gaps[0],f"Primera interrupción · {gaps[0]}")
+        note = f' En {len(gaps)} cortes intermedios la detección es insuficiente.' if gaps else ""
+        if compromised:
+            note += " La detección incluye cortes no evaluables. Revise la serie."
+        groups[list(groups)[group]].append(
+            f'<tr data-finding="{label}"><td><b>{escape(f["name_es"])}</b><br>{len(pts)} de {n} cortes</td>'
+            f'<td>{_reason(f)}{note}<br><small>Confianza {f["mean_confidence"]:.1%} · acuerdo {f["tta_agreement"]:.1%}</small>'
+            f'{_fat(result,label)}</td><td>{links}</td></tr>')
+    for m in result["missing"]:
+        covered = [r["slice"] for r in result["regions"] if r["region"] == m["region"]]
+        link = _jump(-1, covered[len(covered)//2], "Ver región") if covered else "Sin cobertura"
+        groups["No evaluables"].append(f'<tr data-finding="missing"><td>{escape(m["name_es"])}</td>'
+            f'<td>Sin detección suficiente en la región prevista. No implica ausencia anatómica.</td><td>{link}</td></tr>')
+    body = quality
+    for title, rows in groups.items():
+        if rows:
+            body += (f'<details><summary>{title} · {len(rows)}</summary><div style="overflow:auto"><table>'
+                     '<thead><tr><th>Músculo y cobertura</th><th>Motivo</th><th>Revisar cortes</th></tr></thead>'
+                     f'<tbody>{"".join(rows)}</tbody></table></div></details>')
+    omitted, extra, invalid, total = audit(result, body)
+    gaps = sum(result["volume"].meta.get("gap_after", []))
+    src = "Simulación" if result.get("demo") or result["volume"].meta.get("synthetic") else "Serie local"
+    counts = " · ".join(f"{key} ({len(rows)})" for key,rows in groups.items())
+    fat = "Hay anotaciones aportadas por separado." if result.get("fat") else "Infiltración grasa sin evaluar."
+    return f"""<section class="md-evidence md-report">
+    <h2>Informe de RM muscular · {src}</h2>
+    <p><b>Conclusión diagnóstica pendiente.</b> El modelo localiza y delimita músculos.
+    No permite identificar ni descartar una enfermedad concreta. {fat}
+    Una identificación segura no demuestra que el músculo esté preservado.</p>
+    <p>{n} cortes · {len(muscles)} detecciones por músculo y lado · {gaps} saltos de adquisición.</p>
+    <p>{counts}</p>
+    <p>Abra un grupo y seleccione un corte para contrastar la máscara con la RM original.
+    Revise primero los límites dudosos y las interrupciones. Las cifras describen la segmentación, no la probabilidad de enfermedad.</p>
+    {body}
+    <details><summary>Control de trazabilidad</summary>
+    <p>{total} enlaces · {omitted} filas omitidas · {extra} filas adicionales · {invalid} errores de destino o máximo.
+    Comprobación interna frente a las mediciones. La precisión anatómica requiere revisión independiente.</p></details>
+    </section>"""

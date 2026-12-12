@@ -55,10 +55,11 @@ def render_slice(img2d, lab2d, table, *, window=None, alpha=0.35, contours=True,
         for v in vals:
             mb = b & (lab == v)
             rgb[mb] = (255, 255, 255) if v == highlight else label_color(v)
-    if uncertain2d is not None:  # hatch low-agreement voxels
-        hatch = np.zeros_like(uncertain2d, bool)
-        hatch[::3, :] = True
-        rgb[uncertain2d & hatch & (lab > 0)] = (255, 0, 0)
+    if uncertain2d is not None:
+        disagreement = np.clip(uncertain2d, 0, 1)
+        intensity = disagreement[..., None] * (lab > 0)[..., None]
+        heat = np.stack([np.full_like(g,255), 210*(1-disagreement), 25*disagreement], -1)
+        rgb = rgb*(1-intensity) + heat*intensity
     im = Image.fromarray(rgb.clip(0, 255).astype(np.uint8)).resize(
         (img2d.shape[1] * scale, img2d.shape[0] * scale), Image.NEAREST)
     d = ImageDraw.Draw(im)

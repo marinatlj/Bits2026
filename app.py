@@ -122,7 +122,7 @@ def run(root, series, use_ts, progress=gr.Progress()):
 
 
 def run_example():
-    return present(example(), "### Ejemplo sintético · máscaras y mediciones simuladas")
+    return present(dict(example(), demo=True), "### Ejemplo sintético · máscaras y mediciones simuladas")
 
 
 def present(res, md):
@@ -138,7 +138,7 @@ def present(res, md):
     k = selected["best_slice"] if selected else vol.n_slices // 2
     return (res, md, df.drop(columns=["_label"], errors="ignore"),
             gr.update(maximum=vol.n_slices - 1, value=k), gr.update(choices=choices, value=label),
-            *draw(res, k, False, 8, label, False, True), explainability.report(res))
+            *draw(res, k, False, 8, label, "Anatomía", True), explainability.report(res))
 
 
 def draw(res, k, show_grid, grid_n, highlight, show_unc, contours):
@@ -148,16 +148,22 @@ def draw(res, k, show_grid, grid_n, highlight, show_unc, contours):
     table = res["table"]
     k = max(0, min(int(k), vol.n_slices - 1))
     lab, conf, agr = seg["labels"][k], seg["confidence"][k], seg["tta_agree"][k]
+    original = show_unc == "Original"
+    heat = show_unc == "Desacuerdo"
+    if original or heat:
+        show_grid = False
+        contours = False
     cells = analysis.grid_cells(lab, conf, agr, int(grid_n), table) if show_grid else []
     hl = None if highlight in (None, -1) else int(highlight)
-    uri = render_slice(vol.data[k], lab, table, numbers=res["numbers"], highlight=hl,
+    uri = render_slice(vol.data[k], np.zeros_like(lab) if original else lab, table,
+                       numbers=None if heat else res["numbers"], highlight=hl, alpha=0 if heat else 0.35,
                        grid_n=int(grid_n) if show_grid else 0, grid_cells=cells, contours=contours,
-                       uncertain2d=(agr.astype(np.float32) < analysis.TTA_OK) if show_unc else None)
+                       uncertain2d=(1-agr.astype(np.float32)) if heat else None)
     r = res["regions"][k]
     legend = " ".join(
         f"<span style='display:inline-block;margin:2px 6px;'><span style='background:rgb{label_color(v)};"
         f"display:inline-block;width:10px;height:10px;'></span> {n}. {table.name_es(v)}</span>"
-        for v, n in res["numbers"].items() if (lab == v).any())
+        for v, n in res["numbers"].items() if not original and not heat and (lab == v).any())
     gaps = vol.meta.get("gap_after") or []
     gap_note = ""
     if k < len(gaps) and gaps[k]:
@@ -169,7 +175,7 @@ def draw(res, k, show_grid, grid_n, highlight, show_unc, contours):
             f"<img src='{uri}' style='max-width:100%;image-rendering:pixelated;'/>"
             f"<div style='font-size:12px'>{legend}</div>"
             f"<div style='font-size:11px;color:#888'>Convención radiológica: derecha del paciente a la izquierda de la imagen."
-            f"{' Rayado rojo = baja concordancia del ensemble.' if show_unc else ''}</div>")
+            f"{' Desacuerdo dentro de las máscaras · gris 0 %, naranja 50 %, rojo 100 %.' if heat else ''}</div>")
     cdf = pd.DataFrame(cells).drop(columns=["row", "col", "label"], errors="ignore") if cells else pd.DataFrame()
     cdf = cdf.rename(columns={"cell": "celda", "name_es": "músculo dominante", "fraction": "fracción celda",
                               "n_labels": "nº etiquetas", "confidence": "confianza", "tta_agreement": "acuerdo"})
@@ -199,6 +205,10 @@ def jump_to_evidence(res, target):
 
 
 _CSS = """
+.md-report {border-left:4px solid #20847e; padding-left:20px!important}
+.md-report summary {font-weight:600;cursor:pointer;padding:9px;background:#7298aa15;margin:4px 0}
+.md-report td,.md-report th {text-align:left;padding:10px;border-bottom:1px solid #7298aa55;vertical-align:top}
+.md-report button {margin:3px}
 #md-target {display:none!important}
 .md-evidence {line-height:1.55; padding:12px}
 .md-evidence p, .md-evidence li {margin:8px 0}
@@ -219,6 +229,7 @@ _NAVIGATION = """() => {
         const trigger = document.getElementById('md-target');
         trigger.dataset.target = [button.dataset.label, button.dataset.slice].join(',');
         trigger.click();
+        if (button.closest('.md-report')) document.getElementById('md-slice').scrollIntoView({block:'center'});
     });
 }"""
 
@@ -234,23 +245,25 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
         _init = [SYNTH] + ([os.path.relpath(x, DEFAULT_ROOT) for x in find_series(DEFAULT_ROOT)] if os.path.isdir(DEFAULT_ROOT) else [])
         series = gr.Dropdown(label="Serie", choices=_init, value=_init[1] if len(_init) > 1 else SYNTH,
                              allow_custom_value=True, scale=3)
-        use_ts = gr.Checkbox(value=True, label="Verificación cruzada con TotalSegmentator", scale=1)
+        use_ts = gr.Checkbox(value=False, label="Verificación cruzada con TotalSegmentator", scale=1)
         go = gr.Button("Analizar", variant="primary", scale=1)
     show_example = gr.Button("Abrir ejemplo sintético")
     target = gr.Textbox(visible=False)
     trigger = gr.Button("Ir al corte", elem_id="md-target")
-    summary = gr.Markdown(elem_id="md-summary")
+    report = gr.HTML()
+    with gr.Accordion("Método, umbrales y datos técnicos", open=False):
+        summary = gr.Markdown(elem_id="md-summary")
     with gr.Row():
         with gr.Column(scale=3):
             k = gr.Slider(0, 1, step=1, value=0, label="Corte")
             with gr.Row():
                 show_grid = gr.Checkbox(False, label="Cuadrícula")
                 grid_n = gr.Slider(4, 16, step=1, value=8, label="N×N")
-                show_unc = gr.Checkbox(False, label="Marcar baja concordancia")
+                show_unc = gr.Radio(["Original", "Anatomía", "Desacuerdo"], value="Anatomía", label="Vista")
                 contours = gr.Checkbox(True, label="Contornos")
             highlight = gr.Dropdown(label="Resaltar músculo", choices=[("(ninguno)", -1)], value=-1,
                                     allow_custom_value=True)
-            view = gr.HTML()
+            view = gr.HTML(elem_id="md-slice")
         with gr.Column(scale=2):
             explanation = gr.HTML()
             gr.Markdown("**Celdas de la cuadrícula (corte actual)**: músculo dominante, fracción de la celda, confianza y acuerdo")
@@ -259,8 +272,7 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
     gr.Markdown("### Hallazgos por músculo (clic en una fila → va a su mejor corte)")
     table = gr.Dataframe(interactive=False, wrap=True)
 
-    with gr.Accordion("Informe de identificación y evidencias", open=True):
-        report = gr.HTML()
+
     demo.load(None, js=_NAVIGATION)
     trigger.click(jump_to_evidence, [state, target], [k, highlight],
                   js="(state, _) => [state, document.getElementById('md-target').dataset.target]")
@@ -269,8 +281,7 @@ with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as 
     outputs = [state, summary, table, k, highlight, view, grid_html, grid_df, explanation, report]
     go.click(run, [root, series, use_ts], outputs)
     show_example.click(run_example, outputs=outputs)
-    for c in (k, show_grid, grid_n, highlight, show_unc, contours):
-        c.change(draw, [state, k, show_grid, grid_n, highlight, show_unc, contours], [view, grid_html, grid_df, explanation])
+    gr.on(triggers=[c.change for c in (k, show_grid, grid_n, highlight, show_unc, contours)], fn=draw, inputs= [state, k, show_grid, grid_n, highlight, show_unc, contours], outputs=[view, grid_html, grid_df, explanation], trigger_mode="always_last")
     table.select(on_select, state, [k, highlight])
 
 if __name__ == "__main__":
