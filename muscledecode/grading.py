@@ -248,6 +248,12 @@ def grade_findings(vol: Volume, seg: dict, findings: list[dict], missing: list[d
             expected_pixels[label] += total
             if mask[[0, -1], :].any() or mask[:, [0, -1]].any():
                 continue
+            # A small uncertain island must not determine a muscle's T1 grade.
+            if automatic:
+                local_conf = seg["confidence"][k][mask].mean(dtype=np.float64)
+                local_agree = seg["tta_agree"][k][mask].mean(dtype=np.float64)
+                if not (local_conf >= CONF_OK and local_agree >= TTA_OK):
+                    continue
             original = _measure_slice(image, mask, total, k, calibration)
             if automatic and original is not None:
                 original_rows[label].append(original)

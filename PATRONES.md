@@ -70,9 +70,52 @@ exige un par de etiquetas distintas identificadas, mismo lado, corte y escala,
 una lectura admisible por músculo y controles locales de confianza y acuerdo.
 Excluye cortes planos o con valores no finitos. Dos botones permiten revisar
 la evidencia de cada par. Las combinaciones son una ayuda exploratoria, no
-comparaciones validadas individualmente por los autores. No se suman los pares
-ni se cuentan cortes repetidos como casos independientes. SMA y TK2 quedan
-descriptivas por agrupación muscular y población de referencia, respectivamente.
+comparaciones validadas individualmente por los autores. Los cortes de una misma serie se mantienen juntos.
+
+## Índice experimental de concordancia
+
+El visor calcula un índice por serie. El análisis retrospectivo agrupa las
+series de una misma carpeta para evitar contar cada serie como un acierto.
+La carpeta es una unidad provisional, sin confirmación de paciente único.
+La etiqueta del directorio se consulta después de la inferencia. Las series
+se procesan sin TotalSegmentator. La comparación excluye los cortes con
+confianza media inferior a 0,60 o acuerdo inferior a 0,80 también durante
+la estimación T1. Siguen en el denominador de cobertura.
+
+Cada pareja aporta +1 por corte con separación en el sentido de la ficha,
+−1 en sentido contrario y 0 con bandas solapadas. Se promedian los cortes
+de cada tramo continuo, los tramos del lado y las series observadas para
+ese lado y pareja. La suma de los valores por pareja y lado se divide por
+el doble del número de parejas definidas. Un lado ausente aporta cero.
+Este criterio conserva señales parciales, aunque el recuento estricto las
+muestre como indeterminadas. Las parejas pueden compartir músculos.
+Un patrón con pocos contrastes puede obtener mayor índice con un solo hallazgo.
+El índice describe semejanza con la ficha, sin calibración diagnóstica.
+
+El Top-k incluye solo índices positivos. Si un empate cruza la posición k se
+retira el conjunto empatado. La lista puede contener menos de k fichas.
+Se contabilizan las abstenciones como fallos entre carpetas con protocolo
+compatible y patrón puntuable. Las demás se detallan fuera de ese denominador.
+La prueba retrospectiva no es independiente de la exploración previa.
+
+Los contrastes extra de RYR1 en pantorrilla, de SEPN1 en pelvis y de SMA
+tipo 3 no ambulante en muslo se enumeran explícitamente. Las observaciones
+paravertebrales son descriptivas hasta disponer de referencias comparables
+por músculo y nivel anatómico. TK2 queda como referencia de adultos.
+
+Para reproducir el análisis local en el equipo configurado, desde la raíz:
+
+```powershell
+$env:PYTHONPATH="$PWD/third_party/offline"
+$env:MD_BATCH=1
+$env:HF_HUB_OFFLINE=1
+third_party\joel\Scripts\python -B -u tools/audit_patterns.py
+```
+
+El control de señal uniforme prueba la lógica de abstención. No estima
+especificidad en población sana. Para validar controles reales se necesitan
+diagnóstico negativo confirmado, autorización, T1 axial sin supresión grasa,
+edad, cobertura y protocolo comparables y separación por participante.
 
 ## Antes de estimar probabilidades
 
@@ -87,5 +130,5 @@ Sin ello, normalizar coincidencias al 100 % induciría una precisión falsa.
 Pruebas sintéticas desde la raíz del proyecto con el entorno local
 
 ```powershell
-third_party\joel\Scripts\python -B -m unittest tools.test_literature tools.test_report
+third_party\joel\Scripts\python -B -m unittest tools.test_literature tools.test_report tools.test_pattern_rank
 ```

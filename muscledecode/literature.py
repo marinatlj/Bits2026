@@ -62,19 +62,50 @@ def automatic_rows(result, excluded):
     return data
 
 
+def pattern_pairs(pattern):
+    """Extra comparisons must be explicit, never a cross-product between regions."""
+    return list(dict.fromkeys([(a,b) for a in pattern["higher"] for b in pattern["lower"]]
+                              + [tuple(pair) for pair in pattern.get("pairs", [])]))
+
+
+def rank_scores(series):
+    """Pool runs within side first, then sides, then anatomical pairs."""
+    pooled = defaultdict(lambda: defaultdict(list))
+    for sample in series:
+        for code, record in sample.items():
+            for key, value in record["votes"].items():
+                pooled[code][key].append(value)
+    scores = {}
+    for code, keys in pooled.items():
+        by_pair = defaultdict(list)
+        for (a,b,side), values in keys.items():
+            by_pair[a,b].append(sum(values)/len(values))
+        n = series[0][code]["total"]
+        # Half weight for unilateral support, missing data contributes zero.
+        scores[code] = round(sum(sum(values)/2 for values in by_pair.values())/n, 8)
+    return scores
+
+
+def top_k(scores, k):
+    """Abstain on non-positive evidence or ties crossing the kth position."""
+    positive = {code:s for code,s in scores.items() if s > 0}
+    return {code for code,s in positive.items() if sum(v >= s for v in positive.values()) <= k}
+
+
 def paired_signal(pattern, data, jump, *, gaps=(), counts=None):
     """Count each anatomical pair once. Pool neither sides nor separated runs."""
     pairs = defaultdict(list)
     for (side, k, a), (lab, x) in sorted(data.items()):
-        if a not in pattern["higher"]:
-            continue
-        for b in pattern["lower"]:
+        for high,b in pattern_pairs(pattern):
+            if a != high:
+                continue
             match = data.get((side,k,b))
             if match:
                 lab2, y = match
                 pairs[a,b,side,lab,lab2].append((k,x,y))
     lines = []
     outcomes = defaultdict(set)
+    votes = defaultdict(list)
     for (a,b,side,lab,lab2), samples in sorted(pairs.items()):
         runs = []
         for k,x,y in samples:
@@ -95,20 +126,26 @@ def paired_signal(pattern, data, jump, *, gaps=(), counts=None):
                 if v["low_count"]*u["pixels"] > u["high_count"]*v["pixels"]:
                     return -1
                 return 0
-            signs = {sign(r) for r in run}
+            directions = [sign(r) for r in run]
+            votes[a,b,side].append(sum(directions)/len(run))
+            signs = set(directions)
             val = next(iter(signs)) if len(signs)==1 else 0
             outcomes[a,b].add(val)
             direction = {1:"Mismo sentido que el patrón",-1:"Sentido contrario al patrón",0:"Sin separación estable"}[val]
-            links = " ".join(jump(lab,k,str(k)) + " / " + jump(lab2,k,str(k)) for k,_,_ in run)
+            words = {1:"a favor", -1:"en contra", 0:"sin separación"}
+            links = " ".join(f'<span>{words[d]} · ' + jump(lab,k,str(k)) + " / " + jump(lab2,k,str(k)) + "</span>"
+                             for (k,_,_),d in zip(run,directions))
+            direction += (f' · {directions.count(1)} a favor, {directions.count(-1)} en contra, '
+                          f'{directions.count(0)} sin separación')
             lines.append(f'<li>{SIDE_ES[side]} · {ES[a]} {x:.1f}% frente a {ES[b]} {y:.1f}% · {direction}'
                          f'<details><summary>Cortes {run[0][0]}–{run[-1][0]} · primer / segundo músculo</summary>{links}</details></li>')
-    total = len(pattern["higher"])*len(pattern["lower"])
+    total = len(pattern_pairs(pattern))
     agree = sum(s=={1} for s in outcomes.values())
     opposite = sum(s=={-1} for s in outcomes.values())
     if counts is not None:
-        counts.update(total=total, covered=len(outcomes), agree=agree, opposite=opposite,
+        counts.update(votes={k:sum(v)/len(v) for k,v in votes.items()},total=total, covered=len(outcomes), agree=agree, opposite=opposite,
                       uncertain=len(outcomes)-agree-opposite)
-    missing = [f"{ES[a]} / {ES[b]}" for a in pattern["higher"] for b in pattern["lower"] if (a,b) not in outcomes]
+    missing = [f"{ES[a]} / {ES[b]}" for a,b in pattern_pairs(pattern) if (a,b) not in outcomes]
     if not lines:
         return ""
     absent = ("<p>Sin datos suficientes para comparar · " + ", ".join(missing) + "</p>") if missing else ""
@@ -120,21 +157,31 @@ def paired_signal(pattern, data, jump, *, gaps=(), counts=None):
 
 def overview(records):
     rows = []
+    scores = rank_scores([dict(records)])
+    selected = top_k(scores, 3)
+    records = sorted(records,key=lambda item: scores.get(item[0], -2),reverse=True)
+    options = ", ".join(code for code,_ in records if code in selected) or "Sin evidencia neta positiva que permita priorizar"
     for code, stats in records:
         n = stats["total"]
         if not n:
-            rows.append(f'<tr><th>{code}</th><td colspan="5">Solo referencia descriptiva</td></tr>')
+            rows.append(f'<tr><th>{code}</th><td colspan="6">Solo referencia descriptiva</td></tr>')
             continue
         covered = stats["covered"]
+        points = f"{scores[code]:+.4f}" if code in scores else "—"
         rows.append(f'<tr><th>{code}</th><td>{stats["agree"]}</td><td>{stats["opposite"]}</td>'
-                    f'<td>{stats["uncertain"]}</td><td>{n-covered}</td><td>{covered}/{n}</td></tr>')
+                    f'<td>{stats["uncertain"]}</td><td>{n-covered}</td><td>{covered}/{n}</td><td>{points}</td></tr>')
     return """<details class="md-matrix" open><summary>Comparación exploratoria de patrones · señal T1</summary>
+    <p><b>Fichas a revisar en esta serie</b> · <span class="md-priority">""" + options + """</span></p>
+    <p>Índice experimental de −1 a +1. Cada corte aporta +1 a favor, −1 en contra o 0 sin separación.
+    Se promedian los cortes y tramos por lado y se divide la suma por el doble del total de parejas.
+    El índice conserva coincidencias parciales incluso si la pareja queda indeterminada.
+    Un lado ausente aporta cero. Solo se destacan hasta tres índices positivos, sin resolver empates en el límite.</p>
     <p>Se cuenta cada pareja muscular una vez, aunque aparezca en ambos lados.
     Se necesitan al menos dos cortes contiguos del mismo lado, sin saltos de adquisición.
     Se excluyen grados inestables. Si los lados o tramos difieren, la pareja queda indeterminada.
     La cobertura indica parejas observadas sobre las codificadas en cada ficha.</p>
     <div style="overflow:auto"><table><thead><tr><th>Grupo</th><th>Coinciden</th><th>Contradicen</th>
-    <th>Indeterminadas</th><th>Sin datos</th><th>Cobertura</th></tr></thead><tbody>""" + "".join(rows) + """
+    <th>Indeterminadas</th><th>Sin datos</th><th>Cobertura</th><th>Índice</th></tr></thead><tbody>""" + "".join(rows) + """
     </tbody></table></div><p>Los grupos tienen distinto número de parejas y comparten músculos.
     Los recuentos no son probabilidades ni permiten ordenar diagnósticos. Consulte las fichas para revisar cada tramo.</p></details>"""
 
@@ -166,10 +213,12 @@ def panel(result, jump, excluded=()):
         records.append((p["code"],stats))
         if automatic and not rows:
             summary = ""
+        more = " · ".join(f"{ES[a]} frente a {ES[b]}" for a,b in p.get("pairs",[]))
+        extra = f"<p>Contrastes adicionales · {more}</p>" if more else ""
         blocks.append(f"""<details class="md-pattern"><summary>{escape(p['code'])} · {escape(p['title'])}</summary>
         <p><b>Mayor afectación descrita</b> · {names('higher')}</p>
         <p><b>Preservación relativa</b> · {names('lower')}</p>
-        <p>{escape(p['context'])}</p><p><small>{refs}</small></p>{summary}{automatic}</details>""")
+        {extra}<p>{escape(p['context'])}</p><p><small>{refs}</small></p>{summary}{automatic}</details>""")
     matrix = overview(records) if any("fat_infiltration" in f for f in result["findings"]) else ""
     return matrix + f"""<details class="md-literature"><summary>Patrones publicados · {len(blocks)} grupos</summary>
     <p>{intro} Los patrones se solapan. Esta selección bibliográfica no está validada como

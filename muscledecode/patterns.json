@@ -67,7 +67,7 @@
   {
     "code": "LAMA2",
     "title": "Distrofia muscular relacionada con LAMA2",
-    "context": "El aductor largo puede afectarse con la duración de la enfermedad. En LGMDR23 se describe un patrón a mitad del muslo.",
+    "context": "El aductor largo puede afectarse con la duración de la enfermedad. En LGMDR23 se describe un patrón a mitad del muslo. Revisar también musculatura paravertebral y glúteos mayor y medio. Observación descriptiva.",
     "higher": [
       "adductor magnus",
       "biceps femoris long head"
@@ -87,7 +87,9 @@
         "file": "lama2/PIIS0960896621001668.pdf",
         "pages": [
           1,
-          5
+          5,
+          3,
+          4
         ],
         "sha256": "d723b2dd1fc56ee6d5371f4c82827b990bdb8b992ac90299fedb9cf9224b14d6",
         "note": "En la cohorte pediátrica también se describe preservación relativa del sartorio y del grácil."
@@ -97,7 +99,7 @@
   {
     "code": "LMNA",
     "title": "Distrofias musculares relacionadas con LMNA",
-    "context": "La afectación de los vastos puede ser menos evidente en fases iniciales de la forma congénita. Se priorizan rasgos compartidos entre fenotipos.",
+    "context": "La afectación de los vastos puede ser menos evidente en fases iniciales de la forma congénita. Se priorizan rasgos compartidos entre fenotipos. En seis exploraciones de pierna destacaron sóleo y gastrocnemios. Observación descriptiva.",
     "higher": [
       "adductor magnus",
       "semimembranosus",
@@ -113,7 +115,8 @@
         "file": "lmna/CMJ-131-1472.pdf",
         "pages": [
           1,
-          5
+          5,
+          6
         ],
         "sha256": "d24ab38221cf8e3fd6f7b7f69063d5d67f36ba47d6eaec44bc8d0d85a7778964"
       },
@@ -159,14 +162,24 @@
           4
         ],
         "sha256": "2787833216406bfda8d5d9a8f0edfe77fbf29d78030d613aaffaf4a43bd6d665",
-        "note": "Se describe mayor afectación del vasto lateral que del recto femoral, con una excepción leve en la serie."
+        "note": "Se describe mayor afectación del vasto lateral que del recto femoral, con una excepción leve en la serie. En pantorrilla se describe predominio del sóleo sobre gastrocnemio medial y preservación relativa del tibial anterior."
       }
+    ],
+    "pairs": [
+      [
+        "soleus",
+        "medial gastrocnemius"
+      ],
+      [
+        "soleus",
+        "tibialis anterior"
+      ]
     ]
   },
   {
     "code": "SEPN1",
     "title": "Miopatía relacionada con SELENON (SEPN1)",
-    "context": "También se describen cambios axiales y pérdida de volumen. La comparación de grasa solo recoge parte del patrón.",
+    "context": "También se describen cambios axiales y pérdida de volumen. La comparación de grasa solo recoge parte del patrón. Contraste pélvico exploratorio entre glúteo mayor e ilíaco. Revise visualmente los extensores paravertebrales, cuya pérdida de volumen no se puntúa.",
     "higher": [
       "semimembranosus",
       "sartorius"
@@ -193,19 +206,22 @@
         "sha256": "267e8dc713f873a876ddd4678cd320f366c53047c401d4f7a9a3863168d38eec",
         "note": "Ejemplo de afectación bilateral del sartorio en una serie pequeña. No se generaliza a todos los fenotipos."
       }
+    ],
+    "pairs": [
+      [
+        "gluteus maximus",
+        "iliacus"
+      ]
     ]
   },
   {
     "code": "SMA",
     "title": "Atrofia muscular espinal tipo 3",
-    "context": "El estudio describe afectación marcada del cuádriceps en conjunto. No se asigna su resultado a cada cabeza por separado.",
+    "context": "Contrastes exploratorios del subgrupo tipo 3 no ambulante. Los vastos y el recto femoral mostraron mayor afectación que sartorio y aductor largo. El grácil puede afectarse. No se presupone que el paciente pertenezca a ese subgrupo.",
     "higher": [],
     "lower": [
-      "adductor longus",
-      "gracilis",
       "sartorius",
-      "semimembranosus",
-      "biceps femoris short head"
+      "adductor longus"
     ],
     "sources": [
       {
@@ -220,11 +236,47 @@
       {
         "file": "sma/s00415-019-09646-w.pdf",
         "pages": [
-          1
+          1,
+          4,
+          5
         ],
         "sha256": "fca7064cd8a0b417461713ea85164906ae3042511fc534d14e2e421d2a34396e",
         "note": "La cohorte mixta de tipos 2 y 3 describe preservación selectiva de aductor largo y grácil. No diferencia ambos tipos."
       }
+    ],
+    "pairs": [
+      [
+        "vastus lateralis",
+        "adductor longus"
+      ],
+      [
+        "vastus lateralis",
+        "sartorius"
+      ],
+      [
+        "vastus medialis",
+        "adductor longus"
+      ],
+      [
+        "vastus medialis",
+        "sartorius"
+      ],
+      [
+        "vastus intermedius",
+        "adductor longus"
+      ],
+      [
+        "vastus intermedius",
+        "sartorius"
+      ],
+      [
+        "rectus femoris",
+        "adductor longus"
+      ],
+      [
+        "rectus femoris",
+        "sartorius"
+      ]
     ]
   },
   {
