@@ -25,6 +25,19 @@ Todo se hace **en memoria**: no se guardan imágenes, máscaras ni informes. La 
 .venv\Scripts\python train_adapter.py --pseudo "Muscle Decode/casos" --epochs 3   # adaptador LoRA
 ```
 
+## Visor de explicabilidad en el equipo local
+
+Con el entorno de este portátil ya instalado, ejecuta `Joel-local.cmd` y abre
+`http://127.0.0.1:7865`. El lanzador utiliza `third_party/joel`, la configuración
+local `third_party/offline/sitecustomize.py`, pesos locales y lotes de un corte.
+Estos recursos locales no forman parte del repositorio.
+
+- **Abrir ejemplo sintético** carga mediciones inventadas para probar los enlaces sin inferencia.
+- **Fantoma sintético** en el selector y **Analizar** ejecuta los modelos sobre imágenes inventadas.
+- En el informe, pulsa **Área máxima** y luego **Menor acuerdo** para comparar cortes.
+  Los saltos de adquisición se indican aparte y se excluyen al comparar áreas contiguas.
+  La falta de detección no permite inferir infiltración grasa.
+
 ## Instalación (de cero; en MareNostrum, preparar con internet y copiar)
 ```bash
 python3.11 -m venv .venv && . .venv/bin/activate
@@ -45,6 +58,11 @@ Después, copiar `third_party/` y `models/` al servidor, que no tiene conexión.
 ⚠️ Si se entrena con los casos, el adaptador **no se puede exportar**: se guarda en `$TMPDIR` y hay que borrarlo.
 
 Sin referencia experta no se puede demostrar que mejore. Solo se puede medir si sube la concordancia y la cobertura frente al modelo base.
+
+## Integrado del prototipo de Marc (rama `marc`)
+- **Validación de la serie** (`io_dicom.validate_series`): exige RM, una sola serie, cortes axiales y geometría coherente; rechaza cortes duplicados; trata `MONOCHROME1`. Además **detecta saltos entre cortes**: el visor los avisa en el resumen y en el propio corte, y la z mostrada es la posición real.
+- **Fantoma sintético** (`muscledecode/phantom.py`): muslos inventados generados en memoria, con referencia y un salto de 12 mm. Es la opción "★ Fantoma sintético" del visor, para demos públicas sin datos de pacientes. Su anatomía es muy simplificada, así que no sirve como medida de precisión.
+- **Benchmark frente a referencia humana** (`tools/eval_myosegmentum.py`): Dice frente a las máscaras manuales de [MyoSegmenTUM](https://osf.io/svwa7/) (cuádriceps, isquiotibiales, grácil y sartorio, por lado). Lee los zips directamente. Resultado del modelo base: Dice ≈ 0,79 en 2 sujetos (0,83 en el paciente neuromuscular P001).
 
 ## Validación dejando un caso fuera (MareNostrum)
 `loco.py` entrena el adaptador con 9 casos y evalúa el modelo base y el modelo con LoRA en el 10.º. Se ejecutan 10 casos × 4 configuraciones como job array (`slurm/loco_array.sh`), y `loco_report.py` resume los resultados. Ver [slurm/README_marenostrum.md](slurm/README_marenostrum.md).

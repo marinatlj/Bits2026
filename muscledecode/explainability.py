@@ -94,9 +94,17 @@ def evidence(result, label, active):
         detail = f"Sin detección de al menos {analysis.MIN_AREA_MM2:g} mm²."
     gaps = [_jump(label, k, str(k)) for k in range(first, last + 1) if k not in points]
     gap_note = "Cortes intermedios sin detección suficiente " + " ".join(gaps) if gaps else ""
+    meta = result["volume"].meta
+    jumps = {k for k, flag in enumerate(meta.get("gap_after", [])) if flag and k+1 < count}
+    acquisition = []
+    for k in sorted(jumps):
+        distance = meta["spacing_to_next_mm"][k]
+        acquisition.append(f'Salto de adquisición de {distance:g} mm entre '
+                           f'{_jump(label, k, str(k))} y {_jump(label, k+1, str(k+1))}. '
+                           'Sin imágenes intermedias para evaluar continuidad.')
     changes = []
     for k in points:
-        if k - 1 in points:
+        if k - 1 in points and k - 1 not in jumps:
             change = points[k]["area"] - points[k - 1]["area"]
             changes.append((abs(change), k, change))
     change_note = ""
@@ -127,7 +135,7 @@ def evidence(result, label, active):
       <small>Pulsa una barra para abrir el corte. Naranja indica valores bajo el umbral.
       El área se muestra respecto al máximo del músculo.</small>
       <p>{_jump(label, peak, f"Área máxima · {peak}")} {_jump(label, weakest, f"Menor acuerdo · {weakest}")}</p>
-      <p>{gap_note}</p><p>{change_note}</p>
+      <p>{"<br>".join(acquisition)}</p><p>{gap_note}</p><p>{change_note}</p>
       <details><summary>Cómo se interpreta</summary>
       La confianza resume la puntuación del modelo en la máscara.
       El acuerdo mide cuántas variantes de escala y espejo coinciden con la etiqueta final.
