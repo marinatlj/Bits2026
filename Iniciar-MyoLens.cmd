@@ -1,6 +1,7 @@
 @echo off
 cd /d "%~dp0"
 setlocal
+if not defined MD_CASES if exist "%CD%\Muscle Decode\casos" set "MD_CASES=%CD%\Muscle Decode\casos"
 if not defined MD_CASES set "MD_CASES=%CD%\Muscle_Decode\casos"
 set "MD_HOST=127.0.0.1"
 set "MD_PORT=7870"
