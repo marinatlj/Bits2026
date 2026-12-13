@@ -112,7 +112,7 @@ class MuscleMapSegmenter:
     PLATEAU_P = 0.85
 
     def choose_scale(self, vol: Volume, candidates=None, every: int = 3, rule: str | None = None,
-                     plateau_p: float | None = None) -> tuple[float, list]:
+                     plateau_p: float | None = None, progress=None) -> tuple[float, list]:
         """Pick the magnification that best fits this child's body size.
 
         Score = (fraction of the body mask covered by labels) x (mean confidence), computed
@@ -131,6 +131,8 @@ class MuscleMapSegmenter:
         rows = []
         for sc in candidates:
             r = self.segment(sub, tta=False, scales=(sc,))
+            if progress:
+                progress((len(rows) + 1) / len(candidates))
             lab = r["labels"] > 0
             cov = float((lab & body).sum() / max(1, body.sum()))
             cf = float(r["confidence"][lab].astype(np.float32).mean()) if lab.any() else 0.0
@@ -156,8 +158,10 @@ class MuscleMapSegmenter:
         the final label (a per-voxel uncertainty measure)."""
         scales = scales or self.scales
         scale_table = None
+        search_share = 0.4 if scales == "auto" else 0.0
         if scales == "auto":
-            best, scale_table = self.choose_scale(vol)
+            report_search = (lambda fraction: progress(search_share * fraction)) if progress else None
+            best, scale_table = self.choose_scale(vol, progress=report_search)
             scales = (round(best * 0.9, 3), best, round(best * 1.1, 3))
         scales = tuple(scales)
         arr, zooms, inv = to_ras(vol)
@@ -194,7 +198,7 @@ class MuscleMapSegmenter:
                 conf[:, :, z] = c[j].cpu().numpy().astype(np.float16)
                 agree[:, :, z] = ag[j].cpu().numpy().astype(np.float16)
             if progress:
-                progress(min(Z, z0 + batch) / Z)
+                progress(search_share + (1 - search_share) * min(Z, z0 + batch) / Z)
             del acc, votes, sl0
         if self.device.type == "cuda":
             torch.cuda.empty_cache()

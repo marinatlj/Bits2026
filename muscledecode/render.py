@@ -11,7 +11,18 @@ from scipy import ndimage
 from skimage.segmentation import find_boundaries
 
 
-def label_color(v: int) -> tuple[int, int, int]:
+PALETTES = {
+    "Estándar": ("55BFFF", "A69BFF", "36D7BB", "F58BAB", "73DBFF", "C4DC75"),
+    "Protanopia": ("49AFFF", "FFE377", "8475DA", "FFFADA", "38D6FF", "CC924B"),
+    "Deuteranopia": ("49C5FF", "FFD066", "8577EF", "BDEFFF", "F39450", "FCF6B1"),
+    "Tritanopia": ("39DCCF", "FF878B", "9AFCED", "C96491", "49A5B6", "FFD2D0"),
+}
+
+
+def label_color(v: int, palette=None) -> tuple[int, int, int]:
+    if palette:
+        colors = PALETTES[palette]
+        return tuple(bytes.fromhex(colors[(v - 1) % len(colors)]))
     h = (v * 0.61803398875) % 1.0
     r, g, b = colorsys.hsv_to_rgb(h, 0.85, 1.0)
     return int(r * 255), int(g * 255), int(b * 255)
@@ -34,7 +45,7 @@ def _font(size: int):
 def render_slice(img2d, lab2d, table, *, window=None, alpha=0.35, contours=True,
                  numbers: dict | None = None, highlight: int | None = None,
                  grid_n: int = 0, grid_cells: list | None = None, scale: int = 2,
-                 uncertain2d=None, mask_bones=False, fat2d=None) -> str:
+                 uncertain2d=None, mask_bones=False, fat2d=None, palette=None) -> str:
     """Return a data-URI PNG. `numbers` maps label -> short id drawn at its centroid."""
     lo, hi = window or (np.percentile(img2d, 1), np.percentile(img2d, 99.5))
     g = _gray(img2d, lo, hi)
@@ -45,22 +56,23 @@ def render_slice(img2d, lab2d, table, *, window=None, alpha=0.35, contours=True,
             if v and table.is_bone(int(v)):
                 lab[lab == v] = 0
     vals = [int(v) for v in np.unique(lab) if v]
+    colors = {v: label_color((numbers or {}).get(v, v) if palette else v, palette) for v in vals}
     for v in vals:
         m = lab == v
-        c = np.array(label_color(v), np.float32)
+        c = np.array(colors[v], np.float32)
         a = alpha * (2.0 if v == highlight else (0.4 if highlight else 1.0))
         rgb[m] = rgb[m] * (1 - a) + c * a
     if contours:
         b = find_boundaries(lab, mode="inner")
         for v in vals:
             mb = b & (lab == v)
-            rgb[mb] = (255, 255, 255) if v == highlight else label_color(v)
+            rgb[mb] = (255, 255, 255) if v == highlight else colors[v]
     if fat2d is not None:  # voxels counted as fatty for the highlighted muscle
-        rgb[fat2d] = (255, 176, 0)
+        rgb[fat2d] = (255, 93, 128) if palette == "Tritanopia" else (255, 190, 24)
     if uncertain2d is not None:  # hatch low-agreement voxels
         hatch = np.zeros_like(uncertain2d, bool)
         hatch[::3, :] = True
-        rgb[uncertain2d & hatch & (lab > 0)] = (255, 0, 0)
+        rgb[uncertain2d & hatch & (lab > 0)] = (255, 255, 255)
     im = Image.fromarray(rgb.clip(0, 255).astype(np.uint8)).resize(
         (img2d.shape[1] * scale, img2d.shape[0] * scale), Image.NEAREST)
     d = ImageDraw.Draw(im)
