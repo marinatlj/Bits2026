@@ -1,4 +1,4 @@
-# MyoLens — prototipo (identificar músculos y delimitar contornos)
+# MyoLens — identificación, contorno y gradación de la infiltración grasa en RM muscular pediátrica
 
 ## Instalación completa para analizar RM en local
 
@@ -88,9 +88,31 @@ entornos autorizados. Para una presentación pública utiliza exclusivamente la 
 El filtro de conexiones Python es una precaución adicional, no sustituye al aislamiento de red.
 
 **Entrada**: una serie DICOM axial T1 (carpeta), leída en solo lectura.
-**Salida**: para cada corte, la etiqueta y el contorno de cada músculo y su lado, la región anatómica del corte, una cuadrícula explicativa opcional y una tabla de hallazgos por músculo (estado ✅ identificado / ⚠️ dudoso / ⛔ no evaluable, con el motivo y los cortes que lo sustentan).
+**Salida**: para cada corte, la etiqueta y el contorno de cada músculo y su lado, la región anatómica del corte, una cuadrícula explicativa opcional y una tabla de hallazgos por músculo (estado ✅ identificado / ⚠️ dudoso / ⛔ no evaluable, con el motivo y los cortes que lo sustentan) y el **grado de Mercuri estimado** con su % de volumen graso, su rango y los cortes que lo sustentan.
 
 Todo se hace **en memoria**: no se guardan imágenes, máscaras ni informes. La única excepción es la verificación cruzada con TotalSegmentator, que usa un directorio temporal privado y lo borra al terminar; en el servidor conviene poner `TMPDIR=/dev/shm`.
+
+## Requisitos del reto: dónde se cumple cada uno
+
+| Requisito | En MyoLens |
+|---|---|
+| **Entradas y salidas definidas** | Entra una serie DICOM axial T1, leída en solo lectura. Sale, por músculo y lado: contorno y etiqueta en cada corte, estado (✅ identificado / ⚠️ dudoso / ⛔ no evaluable) con su motivo, y **grado de Mercuri estimado** con su % y su rango. Detalle más abajo. |
+| **Hallazgos verificables** | Cada hallazgo enlaza con su fuente: clic en una fila o elegir un músculo → el visor salta a su corte representativo y muestra el contorno y los vóxeles contados como grasa (ámbar). El panel de evidencia lista los cortes que sustentan el grado, con botones para ir a cada uno. |
+| **Descripción de la afectación** | Músculo, lado y grado de infiltración. Los **relativamente conservados** son el grado 0 (≤ 5 %). **"Unable to assess" = "no evaluable"**, siempre con el motivo: cortado por el campo de visión, contorno con huecos, cortes útiles insuficientes, músculo esperado no detectado, o serie no apta (inversión-recuperación, o sin contraste grasa/músculo). |
+| **Evaluación específica** | No hay referencia experta para los casos, así que se usan tres referencias independientes:<br>· **Segmentación** frente a máscaras manuales (MyoSegmenTUM): Dice 0,79 en adultos y 0,76 en niños sintéticos al 40 %. Compartimentos **correctamente identificados** (Dice ≥ 0,5): 100 % en adultos y 98 % en niños sintéticos.<br>· **Grados** frente a PDFF Dixon: ±1 grado en el 98 %, kappa ponderada 0,84.<br>· **Casos reales** frente a los patrones de la literatura: concordancia 0,94 (32 pares, 6 enfermedades). |
+| **Demostración final** | Se ejecuta sobre el caso nuevo en el entorno aprobado con `python app.py`. Errores y limitaciones explicables: inversión-recuperación no graduable; muchos ⚠️ en el niño más pequeño (acuerdo del ensemble < 0,80); grados 0/1 poco separables en T1; subestimación en infiltración difusa grave. Ver "Reproducir la ejecución". |
+| **Seguridad** | Ejecución local sin red: analítica de Gradio y estadísticas de TotalSegmentator desactivadas, filtro de conexiones (`tools/offline`). Originales en solo lectura y todo en memoria. TotalSegmentator, que es opcional y está **apagado por defecto**, usa un directorio temporal que se borra al terminar (`TMPDIR=/dev/shm` en el servidor). No se conservan pesos entrenados con casos. El repositorio y las demos públicas usan solo el fantoma o el ejemplo sintéticos. |
+
+## Reproducir la ejecución
+
+| | |
+|---|---|
+| **Modelos** | MuscleMap whole-body v1.4: UNet 2D, 113 etiquetas, código y pesos con licencia MIT. TotalSegmentator `total_mr` 2.18 (Apache-2.0), opcional. Ninguno con licencia académica. No se usa ningún peso entrenado con los casos. |
+| **Dependencias** | Python 3.11, torch 2.4.1 (CUDA 12.1), MONAI 1.3.2, numpy 1.24.4, SimpleITK, pydicom, scikit-image, scipy, Gradio 6.33. Listado completo en `requirements.txt`. En MareNostrum: Python 3.12.1, torch 2.6, MONAI 1.5.1. |
+| **Datos externos** | Solo para validar: MyoSegmenTUM (OSF `svwa7`; adultos con máscaras manuales y PDFF Dixon). Patrones de la literatura en `myolens/patterns.json`, con fuente y página. |
+| **Recursos de cálculo** | Portátil con GPU NVIDIA RTX 3060 de 6 GB: alrededor de 1 min por serie (segmentación) y menos de 1 s (gradación). También funciona en CPU, más despacio. Las validaciones masivas se hicieron en MareNostrum 5 ACC (1 GPU, 5–6 min por lote, `slurm/`). |
+| **Orden** | `python app.py` → elegir la serie → Analizar (TotalSegmentator apagado) → seleccionar músculos. Sin interfaz: `python run_case.py "<carpeta>" --details` (solo métricas agregadas). |
+
 
 ## Cómo funciona
 1. **Segmentación**: modelo de cuerpo entero de [MuscleMap](https://github.com/MuscleMap/MuscleMap) (UNet 2D, 113 etiquetas, código MIT) reimplementado sobre arrays.
