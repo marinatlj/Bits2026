@@ -1,4 +1,4 @@
-"""Unit tests for muscledecode.grading on small synthetic volumes (no patient data)."""
+"""Unit tests for myolens.grading on small synthetic volumes (no patient data)."""
 import os
 import sys
 import unittest
@@ -6,8 +6,8 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from muscledecode import grading  # noqa: E402
-from muscledecode.io_dicom import Volume  # noqa: E402
+from myolens import grading  # noqa: E402
+from myolens.io_dicom import Volume  # noqa: E402
 
 LEAN, FAT = 100.0, 400.0
 

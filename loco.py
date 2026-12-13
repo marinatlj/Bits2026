@@ -25,9 +25,9 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from muscledecode.io_dicom import find_series, read_series  # noqa: E402
-from muscledecode.pipeline import analyse_volume  # noqa: E402
-from muscledecode.segment import MuscleMapSegmenter, totalseg_crosscheck  # noqa: E402
+from myolens.io_dicom import find_series, read_series  # noqa: E402
+from myolens.pipeline import analyse_volume  # noqa: E402
+from myolens.segment import MuscleMapSegmenter, totalseg_crosscheck  # noqa: E402
 from train_adapter import pseudo_samples, train_lora  # noqa: E402
 
 CONFIGS = [

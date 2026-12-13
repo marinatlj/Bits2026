@@ -1,7 +1,7 @@
 """Known synthetic signal patterns, not labelled clinical controls."""
 import unittest
-from muscledecode import literature as lib, explainability as ex, grading
-from muscledecode.example import example
+from myolens import literature as lib, explainability as ex, grading
+from myolens.example import example
 
 
 def evaluate(r):

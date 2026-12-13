@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from muscledecode.myosegmentum import DEFAULT_ROOT, load_reference, load_stack
+from myolens.myosegmentum import DEFAULT_ROOT, load_reference, load_stack
 
 
 def main():

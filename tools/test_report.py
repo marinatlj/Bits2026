@@ -1,7 +1,7 @@
 """Synthetic checks of report traceability. Run from repo root with python -m unittest tools.test_report."""
 import unittest
-from muscledecode import explainability as ex
-from muscledecode.example import example
+from myolens import explainability as ex
+from myolens.example import example
 
 
 class ReportTests(unittest.TestCase):

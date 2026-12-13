@@ -29,8 +29,8 @@ from skimage.filters import threshold_otsu
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from eval_myosegmentum import GROUPS, SIDE, dice, load_subject  # noqa: E402
-from muscledecode.io_dicom import Volume, find_series, read_series  # noqa: E402
-from muscledecode.segment import MuscleMapSegmenter  # noqa: E402
+from myolens.io_dicom import Volume, find_series, read_series  # noqa: E402
+from myolens.segment import MuscleMapSegmenter  # noqa: E402
 from synthetic_children import childify, simulate_infiltration  # noqa: E402
 
 CANDIDATES = (1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.5)

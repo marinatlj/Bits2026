@@ -1,9 +1,11 @@
-"""MuscleDecode viewer (Gradio). Run:  .venv\\Scripts\\python app.py  -> http://127.0.0.1:7860
+"""MyoLens viewer (Gradio). Run:  .venv\\Scripts\\python app.py  -> http://127.0.0.1:7860
 
 Data handling: DICOM is read read-only into memory; results live in the browser session
 state; images are sent as in-memory base64 PNG (no Gradio file cache). Nothing is saved.
 """
 import atexit
+from html import escape
+from pathlib import Path
 import os
 import shutil
 import sys
@@ -23,28 +25,37 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from muscledecode import analysis, grading, explainability  # noqa: E402
-from muscledecode.io_dicom import find_series, read_series  # noqa: E402
-from muscledecode.labels import REGION_ES  # noqa: E402
-from muscledecode.example import example  # noqa: E402
-from muscledecode.phantom import REFERENCE as PHANTOM_REF, make_phantom  # noqa: E402
-from muscledecode.render import label_color, render_slice  # noqa: E402
+from myolens import analysis, grading, explainability  # noqa: E402
+from myolens.io_dicom import find_series, read_series  # noqa: E402
+from myolens.labels import REGION_ES  # noqa: E402
+from myolens.example import example  # noqa: E402
+from myolens.phantom import REFERENCE as PHANTOM_REF, make_phantom  # noqa: E402
+from myolens.pipeline import analyse_volume  # noqa: E402
+from myolens.render import PALETTES, label_color, render_slice  # noqa: E402
+from myolens.segment import MuscleMapSegmenter  # noqa: E402
 
-
-DEFAULT_ROOT = os.environ.get("MD_CASES", os.path.join("Muscle_Decode", "casos"))
+DEFAULT_ROOT = os.environ.get("MD_CASES", os.path.join("Muscle Decode", "casos"))
+if "MD_CASES" not in os.environ and not os.path.isdir(DEFAULT_ROOT):
+    nested_cases = Path("Muscle Decode") / "Muscle Decode" / "casos"
+    if nested_cases.is_dir():
+        DEFAULT_ROOT = str(nested_cases)
 MODEL = None
 
 
 def model():
     global MODEL
     if MODEL is None:
-        from muscledecode.segment import MuscleMapSegmenter
+        from myolens.segment import MuscleMapSegmenter
         MODEL = MuscleMapSegmenter()
     return MODEL
 
 
-STATUS_ICON = {"identificado": "✅", "dudoso": "⚠️", "no evaluable": "⛔"}
-SYNTH = "★ Fantoma sintético (demo pública, sin datos de pacientes)"
+SYNTH = "Fantoma sintético"
+OVERVIEW = ("Vista general", -1)
+PREVIEW, REFERENCE = make_phantom()
+NAMES = ["Recto femoral", "Vasto lateral", "Sartorio"]
+REFERENCE_NAMES = {i: NAMES[(i - 1) % 3] + (" derecho" if i <= 3 else " izquierdo")
+                   for i in PHANTOM_REF}
 
 
 def list_series(root):
@@ -53,7 +64,7 @@ def list_series(root):
     except Exception:
         s = []
     rel = [SYNTH] + [os.path.relpath(x, root) for x in s]
-    return gr.update(choices=rel, value=rel[1] if len(rel) > 1 else SYNTH)
+    return gr.update(choices=rel, value=SYNTH)
 
 
 def findings_df(res):
@@ -63,14 +74,16 @@ def findings_df(res):
         if fat.get("grade") is not None:
             lo, hi = fat["pct_range"]
             g_lo, g_hi = fat["grade_range"]
-            fat_txt = f"{fat['pct']:.0f} % ({min(lo, hi):.0f}–{max(lo, hi):.0f})"
+            fat_txt = f"{fat['pct']:.1f} %"
+            if lo != hi:
+                fat_txt += f" ({min(lo, hi):.1f}–{max(lo, hi):.1f})"
             grade_txt = fat["grade_name"] + (f" (rango {min(g_lo, g_hi)}–{max(g_lo, g_hi)})" if g_lo != g_hi else "")
             fat_why = "; ".join(fat["flags"]) or f"{fat['n_slices']} cortes medidos"
         else:
             fat_txt, grade_txt, fat_why = "", "no evaluable", fat.get("reason") or ""
-        rows.append({"#": i, "estado": STATUS_ICON[f["status"]] + " " + f["status"],
+        rows.append({"#": i, "estado": f["status"].capitalize(),
                      "músculo": f["name_es"], "infiltración grasa (Mercuri est.)": grade_txt,
-                     "% señal T1 brillante": fat_txt, "gradación: detalle": fat_why,
+                     "Señal T1 alta": fat_txt, "gradación: detalle": fat_why,
                      "región": REGION_ES.get(f["model_region"], f["model_region"]),
                      "cortes": f"{f['slices'][0]}–{f['slices'][-1]} ({f['n_slices']})",
                      "mejor corte": f["best_slice"], "área máx cm²": f["max_area_cm2"],
@@ -79,17 +92,16 @@ def findings_df(res):
                      "simetría I/D": f["contralateral_volume_ratio"], "motivo": "; ".join(f["reasons"]),
                      "_label": f["label"]})
     for m in res["missing"]:
-        rows.append({"#": "", "estado": "⛔ no detectado", "músculo": m["name_es"],
+        rows.append({"#": "", "estado": "no detectado", "músculo": m["name_es"],
                      "infiltración grasa (Mercuri est.)": "no evaluable",
                      "gradación: detalle": (m.get("fat") or {}).get("reason", "músculo no detectado"),
                      "región": REGION_ES.get(m["region"], m["region"]), "motivo": "; ".join(m["reasons"])})
     return pd.DataFrame(rows)
 
 
-def run(root, series, use_ts, use_clean=True, progress=gr.Progress()):
+def run(root, series, use_ts, use_clean=True, palette="Estándar", progress=gr.Progress()):
     if not series:
-        raise gr.Error("Elige una serie")
-    from muscledecode.pipeline import analyse_volume
+        return reset_view(series, palette, "Elige una serie")
     ref = None
     if series == SYNTH:
         vol, ref = make_phantom(model().table)
@@ -99,12 +111,18 @@ def run(root, series, use_ts, use_clean=True, progress=gr.Progress()):
         except Exception as e:  # SeriesError or unreadable folder: explain it and clear old results
             msg = f"Serie no válida: {e}" if isinstance(e, ValueError) else f"No se pudo leer la serie: {e}"
             gr.Warning(msg)
-            return (None, f"### ❌ {series}\n\n**{msg}**\n\nNo se muestra ningún resultado para esta serie.",
-                    pd.DataFrame(), gr.update(maximum=1, value=0),
-                    gr.update(choices=[("(ninguno)", -1)], value=-1), "", "", pd.DataFrame(), "", "")
-    progress(0.05, desc="Segmentando (MuscleMap, multiescala + espejo)…")
-    res = analyse_volume(vol, model(), use_totalseg=use_ts, clean=use_clean,
-                         progress=lambda f: progress(0.05 + 0.6 * f, desc="Segmentando…"))
+            return reset_view(series, palette, msg)
+    def report_progress(fraction):
+        stage = "Buscando la escala adecuada…" if fraction < 0.4 else "Segmentando músculos…"
+        if fraction >= 1:
+            stage = "Verificando con TotalSegmentator…" if use_ts else "Calculando los hallazgos…"
+        progress(0.05 + (0.65 if use_ts else 0.85) * fraction, desc=stage)
+
+    report_progress(0)
+    res = analyse_volume(vol, model(), use_totalseg=use_ts, clean=use_clean, progress=report_progress)
+    if use_ts and res["totalseg"] is None:
+        res["crosscheck_warning"] = "La verificación con TotalSegmentator no se completó. Se muestran los resultados de MuscleMap."
+        gr.Warning(res["crosscheck_warning"])
     res["table"] = model().table
     st = res["seg"].get("scale_table") or []
     scales_md = "\n".join(
@@ -112,9 +130,9 @@ def run(root, series, use_ts, use_clean=True, progress=gr.Progress()):
         f"{r['n_labels']} | {r['score']} | {'sí' if r.get('within_plateau') else ''} |" for r in st)
     s = res["summary"]
     prov = res["provenance"]
-    md = (f"### Resumen — {'Fantoma sintético' if ref is not None else 'Serie local'}\n"
-          f"- Cortes: **{vol.n_slices}** · espaciado {vol.spacing[0]:.2f}×{vol.spacing[1]:.2f}×{vol.spacing[2]:.1f} mm\n"
-          f"- Músculos encontrados **{s['muscles_found']}** → ✅ {s['identified']} identificados · ⚠️ {s['doubtful']} dudosos · ⛔ {s['unassessable']} no evaluables · ⛔ {s['expected_not_found']} esperados no detectados\n"
+    md = (f"### Resumen — {series}\n"
+          f"- Cortes: **{vol.n_slices}** · espaciado {vol.spacing[0]:.2f}×{vol.spacing[1]:.2f}×{vol.spacing[2]:.1f} mm · edad {vol.meta.get('age', '?')}\n"
+          f"- Músculos encontrados **{s['muscles_found']}** → {s['identified']} identificados · {s['doubtful']} dudosos · {s['unassessable']} no evaluables · {s['expected_not_found']} esperados no detectados\n"
           f"- Cortes por región: {', '.join(f'{REGION_ES.get(k, k)} {v}' for k, v in s['slices_per_region'].items())}\n"
           f"- Lateralidad coherente: {s['side_check_pass_rate']} · acuerdo ensemble medio: {s['mean_tta_agreement']} · confianza media: {s['mean_confidence']} · Dice medio vs TotalSegmentator: {s['totalseg_mean_dice']}\n\n"
           f"**Trazabilidad** — modelo: {prov['segmentation_model']}; verificación cruzada: {prov['cross_check']}; ensemble: {prov['tta']}; "
@@ -131,7 +149,7 @@ def run(root, series, use_ts, use_clean=True, progress=gr.Progress()):
           f"| escala | cobertura | confianza | nº etiquetas | puntuación | en meseta |\n|---|---|---|---|---|---|\n{scales_md}\n")
     warns = vol.meta.get("warnings", [])
     if warns:
-        md += "\n**⚠️ Avisos de la serie**\n" + "\n".join(f"- {w}" for w in warns) + "\n"
+        md += "\n**Avisos de la serie**\n" + "\n".join(f"- {w}" for w in warns) + "\n"
     fs = res.get("fat_summary")
     if fs:
         if not fs["series_gradable"]:
@@ -146,7 +164,7 @@ def run(root, series, use_ts, use_clean=True, progress=gr.Progress()):
                    "Comparado con PDFF Dixon en datos públicos (tools/grading_bench.py). En T1 los grados 0 y 1 "
                    "se distinguen con menos seguridad; por eso se muestra el rango.\n")
             if fs.get("warning"):
-                md += f"\n⚠️ {fs['warning']}\n"
+                md += f"\n{fs['warning']}\n"
     if ref is not None:  # synthetic phantom: compare with its invented reference
         lab = res["seg"]["labels"]
         rows = []
@@ -157,89 +175,146 @@ def run(root, series, use_ts, use_clean=True, progress=gr.Progress()):
         md += ("\n**Fantoma sintético (adaptado del prototipo de Marc)** — anatomía inventada y simplificada; "
                "sirve para enseñar el flujo sin datos de pacientes, no como medida de precisión.\n\n"
                "| músculo de referencia | Dice |\n|---|---|\n" + "\n".join(rows) + "\n")
-    return present(res, md)
+    progress(0.98, desc="Preparando la imagen y los hallazgos…")
+    return present(res, md, palette, series)
 
 
-def run_example():
-    return present(dict(example(graded=True), demo=True), "### Ejemplo sintético · máscaras y mediciones simuladas")
+def run_example(palette="Estándar"):
+    return present(dict(example(graded=True), demo=True), "### Ejemplo sintético · máscaras y mediciones simuladas",
+                   palette, "Ejemplo sintético")
 
 
-def present(res, md):
+def present(res, md, palette, series):
     vol = res["volume"]
+    if "summary" not in res:  # synthetic example ships without the series summary
+        res["summary"] = analysis.summarize(res["findings"], res["missing"], res["regions"], [])
     res["profiles"] = explainability.build_profiles(res)
     res["numbers"] = {f["label"]: i for i, f in enumerate([f for f in res["findings"] if not f["is_bone"]], start=1)}
     df = findings_df(res)
-    choices = [("(ninguno)", -1)] + [(f"{res['numbers'][f['label']]}. {f['name_es']}", f["label"])
+    choices = [OVERVIEW] + [(f"{res['numbers'][f['label']]}. {f['name_es']}", f["label"])
                                      for f in res["findings"] if not f["is_bone"]]
-    muscles = [f for f in res["findings"] if not f["is_bone"]]
-    selected = next((f for f in muscles if f["status"] == "dudoso"), muscles[0] if muscles else None)
-    label = selected["label"] if selected else -1
-    k = selected["best_slice"] if selected else vol.n_slices // 2
-    return (res, md, df.drop(columns=["_label"], errors="ignore"),
-            gr.update(maximum=vol.n_slices - 1, value=k), gr.update(choices=choices, value=label),
-            *draw(res, k, False, 8, label, "Anatomía", True), explainability.report(res))
+    k = vol.n_slices // 2
+    columns = {"músculo": "Músculo y lado", "estado": "Contorno",
+               "infiltración grasa (Mercuri est.)": "Mercuri estimado",
+               "Señal T1 alta": "Señal T1 alta", "gradación: detalle": "Revisión"}
+    compact = df.reindex(columns=list(columns)).rename(columns=columns).fillna("—")
+    if len(df):
+        md += "\n\n### Medidas por músculo\n\n" + df.drop(columns=["_label"], errors="ignore").fillna("—").to_html(index=False)
+    return (res, md, gr.update(value=compact, visible=True),
+            gr.update(maximum=max(1, vol.n_slices - 1), value=k, interactive=vol.n_slices > 1),
+            gr.update(choices=choices, value=-1, interactive=True, visible=True),
+            *draw(res, k, False, 8, -1, False, True, palette, False, series),
+            False, 8, False, True, False, explainability.report(res))
 
 
-def draw(res, k, show_grid, grid_n, highlight, show_unc, contours):
+def frame(uri, k, vol, region, note=""):
+    gaps = vol.meta.get("gap_after", [])
+    for i in (k - 1, k):
+        if 0 <= i < len(gaps) and gaps[i]:
+            distance = vol.meta["spacing_to_next_mm"][i]
+            note += f"<p>Salto de {distance:g} mm entre cortes {i} y {i + 1}.</p>"
+    return f"""<div class="scan">
+      <div><strong>{escape(region)}</strong><span>Corte {k} / {vol.n_slices - 1} · z {vol.slice_z_mm(k):g} mm</span></div>
+      <img alt="Corte axial {k}, {escape(region)}. Derecha del paciente a la izquierda." src="{uri}">
+      </div>{note}"""
+
+
+def legend(names, palette):
+    entries = []
+    for number, name in names.items():
+        color = label_color(number, palette)
+        entries.append(f'<li><b style="background:rgb{color}">{number}</b>{escape(name)}</li>')
+    return '<ul class="key">' + "".join(entries) + '</ul>'
+
+
+def preview(k, palette, original, contours=True):
+    labels = REFERENCE[k]
+    uri = render_slice(PREVIEW.data[k], np.zeros_like(labels) if original else labels, None,
+                       numbers={i: i for i in REFERENCE_NAMES}, palette=palette, contours=contours)
+    panel = ('<h2>Referencia sintética</h2><p>Contornos de ejemplo del muslo.</p>'
+             + legend(REFERENCE_NAMES, palette)
+             + '<p class="hint">Pulsa Analizar para comparar la predicción con esta referencia.</p>')
+    return frame(uri, k, PREVIEW, "Muslo · Vista previa"), panel, ""
+
+
+def reset_view(series, palette, error=""):
+    synthetic = series == SYNTH and not error
+    k = PREVIEW.n_slices // 2 if synthetic else 0
+    message = escape(error or "Pulsa Analizar para visualizar la serie.")
+    display = preview(k, palette, False) if synthetic else (
+        f'<div role="status" class="empty">{message}</div>', "<h2>Hallazgos</h2>", "")
+    return (None, "", gr.update(value=pd.DataFrame(), visible=False),
+            gr.update(maximum=PREVIEW.n_slices - 1 if synthetic else 1, value=k, interactive=synthetic),
+            gr.update(choices=[OVERVIEW], value=-1, interactive=False, visible=False), *display,
+            False, 8, False, True, False, "")
+
+
+def draw(res, k, show_grid, grid_n, highlight, show_unc, contours, palette, original, series):
     if not res:
-        return "", "", pd.DataFrame(), ""
+        if series == SYNTH:
+            return preview(int(k), palette, original, contours)
+        return gr.skip(), gr.skip(), ""
     vol, seg = res["volume"], res["seg"]
-    table = res["table"]
+    table = res.get("table") or model().table
     k = max(0, min(int(k), vol.n_slices - 1))
     lab, conf, agr = seg["labels"][k], seg["confidence"][k], seg["tta_agree"][k]
-    original = show_unc == "Original"
-    heat = show_unc == "Desacuerdo"
-    signal = show_unc == "Señal T1"
-    if original or heat or signal:
+    if original:
         show_grid = False
-        contours = False
     cells = analysis.grid_cells(lab, conf, agr, int(grid_n), table) if show_grid else []
     hl = None if highlight in (None, -1) else int(highlight)
-    bright = None
-    signal_note = ""
-    if signal:
-        bright = np.zeros_like(lab, dtype=bool)
-        measured = 0
-        for f in res["findings"]:
-            if hl is not None and f["label"] != hl:
-                continue
-            for row in (f.get("fat") or {}).get("evidence", []):
-                if row["slice"] != k:
-                    continue
-                mask = lab == f["label"]
-                if grading.USE_INTERIOR:
-                    mask = grading.interior(mask)
-                bright |= mask & np.isfinite(vol.data[k]) & (vol.data[k] >= row["threshold"])
-                measured += 1
-        signal_note = (" · Amarillo = señal T1 brillante." if measured
-                       else " · Sin medición T1 en este corte para la selección.")
-    import nibabel as nib
+    fat2d, fat_note = None, ""
+    sel = next((f for f in res["findings"] if f["label"] == hl and not f["is_bone"]), None) if hl else None
+    if sel is not None and sel.get("fat"):
+        fat = sel["fat"]
+        row = next((e for e in fat["evidence"] if e["slice"] == k), None)
+        if row is not None:  # show exactly the voxels counted as fatty in this slice
+            fat2d = grading.interior(seg["labels"][k] == hl) & (vol.data[k] >= row["threshold"])
+            marker = "rosa" if palette == "Tritanopia" else "ámbar"
+            fat_note = f"Señal T1 alta en este corte · {row['pct']:.1f} %"
+            if not original:
+                fat_note += f" · resaltada en {marker}"
+        elif fat["grade"] is not None:
+            fat_note = "Este corte no contribuyó al grado."
     uri = render_slice(vol.data[k], np.zeros_like(lab) if original else lab, table,
-                       numbers=None if heat or signal else res["numbers"], highlight=hl, alpha=0 if heat or signal else 0.35,
-                       fat_signal2d=bright, orientation=nib.aff2axcodes(vol.affine)[:2],
-                       grid_n=int(grid_n) if show_grid else 0, grid_cells=cells, contours=contours,
-                       uncertain2d=(1-agr.astype(np.float32)) if heat else None)
-    r = res["regions"][k]
-    legend = " ".join(
-        f"<span style='display:inline-block;margin:2px 6px;'><span style='background:rgb{label_color(v)};"
-        f"display:inline-block;width:10px;height:10px;'></span> {n}. {table.name_es(v)}</span>"
-        for v, n in res["numbers"].items() if not original and not heat and not signal and (lab == v).any())
-    gaps = vol.meta.get("gap_after") or []
-    gap_note = ""
-    if k < len(gaps) and gaps[k]:
-        gap_note += f" · <span style='color:#e67e22'>⚠️ salto de {vol.meta['spacing_to_next_mm'][k]} mm hasta el corte siguiente</span>"
-    if 0 < k <= len(gaps) and gaps[k - 1]:
-        gap_note += f" · <span style='color:#e67e22'>⚠️ salto de {vol.meta['spacing_to_next_mm'][k - 1]} mm desde el corte anterior</span>"
-    html = (f"<div><b>Corte {k}</b> · z = {r['z_mm']} mm · región: <b>{r['region_es']}</b> "
-            f"(áreas muscular por región mm²: {r['scores_mm2']}){gap_note}</div>"
-            f"<img src='{uri}' style='max-width:100%;image-rendering:pixelated;'/>"
-            f"<div style='font-size:12px'>{legend}</div>"
-            f"<div style='font-size:11px;color:#888'>D = derecha · I = izquierda{signal_note}"
-            f"{' Desacuerdo dentro de las máscaras · gris 0 %, naranja 50 %, rojo 100 %.' if heat else ''}</div>")
+                       numbers=res["numbers"], highlight=hl, palette=palette,
+                       grid_n=int(grid_n) if show_grid and not original else 0,
+                       grid_cells=cells, contours=contours,
+                       uncertain2d=(agr.astype(np.float32) < analysis.TTA_OK) if show_unc and not original else None,
+                       fat2d=None if original else fat2d)
+    note = "<p>Rayado blanco · baja concordancia</p>" if show_unc and not original else ""
+    html = frame(uri, k, vol, res["regions"][k]["region_es"], note)
+    panel = "<h2>Hallazgos</h2>"
+    fs = res.get("fat_summary") or {}
+    warning = fs.get("warning") or fs.get("reason")
+    if res.get("crosscheck_warning"):
+        panel += f'<p class="hint">{res["crosscheck_warning"]}</p>'
+    if warning:
+        panel += f'<p class="hint">{escape(warning)}</p>'
+    if sel:
+        fat = sel.get("fat") or {}
+        panel += f'<h3>{escape(sel["name_es"])}</h3><p>Contorno · {sel["status"]}</p>'
+        if fat.get("grade") is not None:
+            panel += (f'<strong>Mercuri estimado · {fat["grade"]}/4</strong>'
+                      f'<p>Señal T1 alta global · {fat["pct"]} % en {fat["n_slices"]} cortes</p>')
+        else:
+            panel += "<strong>Grado no evaluable</strong>"
+        for reason in [fat_note, fat.get("reason"), *fat.get("flags", []), *sel["reasons"]]:
+            if reason:
+                panel += f"<p>{escape(reason)}</p>"
+    else:
+        summary = res["summary"]
+        panel += (f'<p>{summary["identified"]} identificados · {summary["doubtful"]} dudosos · '
+                  f'{summary["unassessable"]} no evaluables · {len(res["missing"])} sin detectar</p>')
+    if not original:
+        names = {n: table.name_es(v) for v, n in res["numbers"].items() if (lab == v).any()}
+        if names:
+            panel += "<h3>En este corte</h3>" + legend(names, palette)
+    panel += explainability.evidence(res, hl, k)  # Marc: why, slice by slice, with jump buttons
     cdf = pd.DataFrame(cells).drop(columns=["row", "col", "label"], errors="ignore") if cells else pd.DataFrame()
     cdf = cdf.rename(columns={"cell": "celda", "name_es": "músculo dominante", "fraction": "fracción celda",
                               "n_labels": "nº etiquetas", "confidence": "confianza", "tta_agreement": "acuerdo"})
-    return html, cdf.to_html(index=False) if len(cdf) else "", cdf, explainability.evidence(res, hl, k)
+    panel = f'<section class="review-scroll" tabindex="0" aria-label="Hallazgos del corte">{panel}</section>'
+    return html, panel, cdf.to_html(index=False) if len(cdf) else ""
 
 
 def on_select(res, evt: gr.SelectData):
@@ -247,6 +322,9 @@ def on_select(res, evt: gr.SelectData):
         return gr.update(), gr.update()
     row = evt.index[0]
     muscles = [f for f in res["findings"] if not f["is_bone"]]
+    if getattr(evt, "row_value", None):
+        name = evt.row_value[0]
+        row = next((i for i, f in enumerate(muscles) if f["name_es"] == name), len(muscles))
     if row < len(muscles):
         f = muscles[row]
         return on_pick(res, f["label"]), gr.update(value=f["label"])
@@ -305,63 +383,73 @@ def on_pick(res, label):
 
 _CLEAR_JS = """() => { Object.keys(localStorage).filter(k => k.startsWith('gradio:')).forEach(k => localStorage.removeItem(k)); }"""
 
-with gr.Blocks(title="MuscleDecode — identificación y contorno muscular") as demo:
-    gr.Markdown("## MuscleDecode · identificación y delimitación de músculos (RM T1 de cuerpo entero pediátrica)\n"
-                "Todo se procesa en memoria; no se guardan imágenes, máscaras ni informes.")
+with gr.Blocks(title="MyoLens · Visor de RM muscular") as demo:
     state = gr.State(None)
-    with gr.Row():
-        root = gr.Textbox(value=DEFAULT_ROOT, label="Carpeta de casos (solo lectura)", scale=3)
-        _init = [SYNTH] + ([os.path.relpath(x, DEFAULT_ROOT) for x in find_series(DEFAULT_ROOT)] if os.path.isdir(DEFAULT_ROOT) else [])
-        series = gr.Dropdown(label="Serie", choices=_init, value=_init[1] if len(_init) > 1 else SYNTH,
-                             allow_custom_value=True, scale=3)
-        use_ts = gr.Checkbox(value=False, label="Verificación cruzada con TotalSegmentator", scale=1)
-        use_clean = gr.Checkbox(value=True, label="Limpieza anatómica (un trozo por músculo y corte)", scale=1)
-        go = gr.Button("Analizar", variant="primary", scale=1)
-    show_example = gr.Button("Abrir ejemplo sintético")
+    middle = PREVIEW.n_slices // 2
+    initial_view, initial_panel, _ = preview(middle, "Estándar", False)
+    with gr.Row(elem_id="brand", equal_height=True):
+        gr.HTML('<header><i aria-hidden="true"></i><h1>Myo<span>Lens</span></h1>'
+                '<span>Visor de RM muscular</span></header>', scale=3)
+        palette = gr.Dropdown(list(PALETTES), value="Estándar", label="Color y daltonismo",
+                              filterable=False, min_width=210, scale=1)
+    with gr.Row(elem_id="source", equal_height=True):
+        series = gr.Dropdown([SYNTH], value=SYNTH, label="Serie de RM", scale=4, min_width=160)
+        go = gr.Button("Analizar", variant="primary", min_width=110, scale=1)
+        show_example = gr.Button("Ejemplo sintético", min_width=110, scale=1)
+    with gr.Accordion("Carpeta y opciones de análisis", open=False):
+        root = gr.Textbox(value=DEFAULT_ROOT, label="Carpeta de casos (solo lectura)")
+        with gr.Row():
+            use_ts = gr.Checkbox(value=False, label="Verificación con TotalSegmentator")
+            use_clean = gr.Checkbox(value=True, label="Limpieza anatómica")
+        gr.Markdown("Procesamiento local en memoria. Las imágenes y los resultados se descartan al cerrar la sesión.")
+    with gr.Row(elem_id="workspace"):
+        with gr.Column(scale=3, min_width=320, elem_id="viewer"):
+            view = gr.HTML(initial_view)
+            k = gr.Slider(0, PREVIEW.n_slices - 1, step=1, value=middle, label="Corte axial", interactive=True)
+            with gr.Row():
+                original = gr.Checkbox(False, label="Solo RM original", min_width=140)
+                contours = gr.Checkbox(True, label="Contornos", min_width=115)
+        with gr.Column(scale=2, min_width=290, elem_id="review"):
+            highlight = gr.Dropdown([OVERVIEW], value=-1, label="Músculo", interactive=False, visible=False)
+            panel = gr.HTML(initial_panel, elem_id="findings")
+    table = gr.Dataframe(interactive=False, wrap=True, visible=False, pinned_columns=1, buttons=["fullscreen"],
+                         column_widths=["22%", "14%", "21%", "16%", "27%"], elem_id="measurements",
+                         label="Hallazgos por músculo · selecciona una fila para ver el corte")
+    report = gr.HTML()  # Marc: explanation report (evidence per muscle, literature patterns)
     target = gr.Textbox(visible=False)
     trigger = gr.Button("Ir al corte", elem_id="md-target")
-    report = gr.HTML()
-    with gr.Accordion("Método, umbrales y datos técnicos", open=False):
-        summary = gr.Markdown(elem_id="md-summary")
-    with gr.Row():
-        with gr.Column(scale=3):
-            k = gr.Slider(0, 1, step=1, value=0, label="Corte")
-            with gr.Row():
-                show_grid = gr.Checkbox(False, label="Cuadrícula")
-                grid_n = gr.Slider(4, 16, step=1, value=8, label="N×N")
-                show_unc = gr.Radio(["Original", "Anatomía", "Desacuerdo", "Señal T1"], value="Anatomía", label="Vista")
-                contours = gr.Checkbox(True, label="Contornos")
-            highlight = gr.Dropdown(label="Resaltar músculo", choices=[("(ninguno)", -1)], value=-1,
-                                    allow_custom_value=True)
-            view = gr.HTML(elem_id="md-slice")
-        with gr.Column(scale=2):
-            explanation = gr.HTML()
-            gr.Markdown("**Celdas de la cuadrícula (corte actual)**: músculo dominante, fracción de la celda, confianza y acuerdo")
-            grid_html = gr.HTML()
-            grid_df = gr.State()
-    gr.Markdown("### Hallazgos por músculo (clic en una fila → va a su corte representativo)")
-    table = gr.Dataframe(interactive=False, wrap=True)
-
-
+    with gr.Accordion("Cuadrícula y concordancia", open=False):
+        show_unc = gr.Checkbox(False, label="Marcar baja concordancia")
+        show_grid = gr.Checkbox(False, label="Mostrar cuadrícula")
+        grid_n = gr.Slider(4, 16, step=1, value=8, label="Celdas por lado")
+        grid_html = gr.HTML(elem_id="cells")
+    with gr.Accordion("Detalles del análisis", open=False):
+        summary = gr.Markdown(elem_id="technical")
     if os.environ.get("MD_ADULT_VALIDATION"):
-        from muscledecode.myosegmentum_view import build_validation_tab
+        from myolens.myosegmentum_view import build_validation_tab
         with gr.Accordion("Validación Dixon · MyoSegmenTUM", open=False):
             build_validation_tab(demo)
+    inputs = [state, k, show_grid, grid_n, highlight, show_unc, contours, palette, original, series]
+    display = [view, panel, grid_html]
+    outputs = [state, summary, table, k, highlight, view, panel, grid_html,
+               show_grid, grid_n, show_unc, contours, original, report]
+    root.change(list_series, root, series).then(reset_view, [series, palette], outputs)
+    series.input(reset_view, [series, palette], outputs)
+    demo.load(list_series, root, series)
+    go.click(run, [root, series, use_ts, use_clean, palette], outputs, show_progress_on=view)
+    show_example.click(run_example, [palette], outputs)
     demo.load(None, js=_NAVIGATION)
     trigger.click(jump_to_evidence, [state, target], [k, highlight],
-                  js="(state, _) => [state, document.getElementById('md-target').dataset.target]")
-    root.change(list_series, root, series)
-    demo.load(list_series, root, series)
-    outputs = [state, summary, table, k, highlight, view, grid_html, grid_df, explanation, report]
-    go.click(run, [root, series, use_ts, use_clean], outputs)
-    show_example.click(run_example, outputs=outputs)
-    gr.on(triggers=[c.change for c in (k, show_grid, grid_n, highlight, show_unc, contours)], fn=draw, inputs= [state, k, show_grid, grid_n, highlight, show_unc, contours], outputs=[view, grid_html, grid_df, explanation], trigger_mode="always_last")
-    table.select(on_select, state, [k, highlight])
-    highlight.input(on_pick, [state, highlight], k)  # user's choice only (not the programmatic update above)
+                  js="(state, _) => [state, document.getElementById('md-target').dataset.target]").then(draw, inputs, display)
+    gr.on(triggers=[control.input for control in (k, show_grid, grid_n, show_unc, contours, palette, original)],
+          fn=draw, inputs=inputs, outputs=display, trigger_mode="always_last", show_progress="hidden")
+    table.select(on_select, state, [k, highlight]).then(draw, inputs, display)
+    highlight.input(on_pick, [state, highlight], k).then(draw, inputs, display)
+
 
 if __name__ == "__main__":
-    # run_history=False: Gradio 6 otherwise stores every run (incl. rendered slices) in the
-    # browser's localStorage, which would be a persistent copy of patient images.
+    css = Path(__file__).with_name("viewer.css").read_text(encoding="utf-8")
     demo.queue().launch(server_name=os.environ.get("MD_HOST", "127.0.0.1"),
                         server_port=int(os.environ.get("MD_PORT", 7860)),
-                        run_history=False, footer_links=[], js=_CLEAR_JS, css=_CSS)
+                        theme=gr.themes.Soft(primary_hue="blue", font=["Segoe UI", "Arial", "sans-serif"]),
+                        css=css + _CSS, run_history=False, footer_links=[], js=_CLEAR_JS)

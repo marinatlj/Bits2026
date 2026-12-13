@@ -10,8 +10,8 @@ transformation from measurements, apply it to labelled adults and measure the pi
              optionally thin the subcutaneous fat; segment with (a) fixed scale 1.0, (b) our
              automatic scale, (c) oracle scale 1/s; Dice vs the transformed manual masks.
 
-    python tools/synthetic_children.py measure --cases "Muscle Decode/casos" MuscleDecode-*.zip
-    python tools/synthetic_children.py eval MuscleDecode-*.zip --factors 1.0,0.75,0.6,0.5 --fat-thin 0.5
+    python tools/synthetic_children.py measure --cases "Muscle Decode/casos" MyoLens-*.zip
+    python tools/synthetic_children.py eval MyoLens-*.zip --factors 1.0,0.75,0.6,0.5 --fat-thin 0.5
 """
 import argparse
 import json
@@ -28,8 +28,8 @@ from skimage.morphology import convex_hull_image
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from eval_myosegmentum import GROUPS, SIDE, dice, load_subject  # noqa: E402
-from muscledecode.io_dicom import Volume, find_series, read_series  # noqa: E402
-from muscledecode.segment import MuscleMapSegmenter  # noqa: E402
+from myolens.io_dicom import Volume, find_series, read_series  # noqa: E402
+from myolens.segment import MuscleMapSegmenter  # noqa: E402
 
 
 # ----------------------------------------------------------------------------- measurements
@@ -211,7 +211,7 @@ def evaluate(a):
 
 def render(folder, name, img, lab, masks, t):
     import base64
-    from muscledecode.render import render_slice
+    from myolens.render import render_slice
     os.makedirs(folder, exist_ok=True)
     k = img.shape[0] // 2
     code = {"QF": "vastus lateralis", "HS": "semitendinosus", "GR": "gracilis", "SA": "sartorius"}

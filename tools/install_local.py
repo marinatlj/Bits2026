@@ -121,9 +121,9 @@ def verify(smoke):
     set_config_key("statistics_disclaimer_shown", True)
     if get_config()["send_usage_stats"]:
         raise RuntimeError("No se pudo desactivar la telemetría")
-    from muscledecode.segment import MuscleMapSegmenter
-    from muscledecode.example import example
-    from muscledecode.pipeline import analyse_volume
+    from myolens.segment import MuscleMapSegmenter
+    from myolens.example import example
+    from myolens.pipeline import analyse_volume
     import app
     model = MuscleMapSegmenter(model_dir=MM)
     print("MuscleMap", model.version, model.device, flush=True)

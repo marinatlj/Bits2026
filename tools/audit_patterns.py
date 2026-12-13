@@ -7,10 +7,10 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from muscledecode import literature as lib, explainability
-from muscledecode.io_dicom import find_series, read_series
-from muscledecode.pipeline import analyse_volume
-from muscledecode.segment import MuscleMapSegmenter
+from myolens import literature as lib, explainability
+from myolens.io_dicom import find_series, read_series
+from myolens.pipeline import analyse_volume
+from myolens.segment import MuscleMapSegmenter
 
 
 def measure(volume, model):

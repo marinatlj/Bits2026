@@ -1,4 +1,4 @@
-# MuscleDecode — prototipo (identificar músculos y delimitar contornos)
+# MyoLens — prototipo (identificar músculos y delimitar contornos)
 
 ## Instalación completa para analizar RM en local
 
@@ -103,7 +103,7 @@ Todo se hace **en memoria**: no se guardan imágenes, máscaras ni informes. La 
    - coherencia de lateralidad y simetría izquierda/derecha;
    - recorte por el borde del campo de visión → "no evaluable".
 
-   Los umbrales están en `muscledecode/analysis.py`.
+   Los umbrales están en `myolens/analysis.py`.
 
 ## Uso
 ```powershell
@@ -139,7 +139,7 @@ Sin referencia experta no se puede demostrar que mejore. Solo se puede medir si 
 
 ## Integrado del prototipo de Marc (rama `marc`)
 - **Validación de la serie** (`io_dicom.validate_series`): exige RM, una sola serie, cortes axiales y geometría coherente; rechaza cortes duplicados; trata `MONOCHROME1`. Además **detecta saltos entre cortes**: el visor los avisa en el resumen y en el propio corte, y la z mostrada es la posición real.
-- **Fantoma sintético** (`muscledecode/phantom.py`): muslos inventados generados en memoria, con referencia y un salto de 12 mm. Es la opción "★ Fantoma sintético" del visor, para demos públicas sin datos de pacientes. Su anatomía es muy simplificada, así que no sirve como medida de precisión.
+- **Fantoma sintético** (`myolens/phantom.py`): muslos inventados generados en memoria, con referencia y un salto de 12 mm. Es la opción "★ Fantoma sintético" del visor, para demos públicas sin datos de pacientes. Su anatomía es muy simplificada, así que no sirve como medida de precisión.
 - **Benchmark frente a referencia humana** (`tools/eval_myosegmentum.py`): Dice frente a las máscaras manuales de [MyoSegmenTUM](https://osf.io/svwa7/) (cuádriceps, isquiotibiales, grácil y sartorio, por lado). Lee los zips directamente. Resultado del modelo base: Dice ≈ 0,79 en 2 sujetos (0,83 en el paciente neuromuscular P001).
 
 ## Niños sintéticos: validación de la adaptación de escala frente a referencia manual
@@ -163,12 +163,12 @@ Sin adaptación, el modelo falla por completo en niños pequeños.
 - En los casos reales no mejora los indicadores anatómicos y con p ≤ 0,90 los empeora.
 - **Por defecto se mantiene la regla de máxima puntuación** (`SCALE_RULE = "argmax"`). La meseta queda como opción.
 
-**Limpieza anatómica** (`muscledecode/cleanup.py`, activada por defecto): en cada corte, cada músculo se queda con su pieza principal, y los trozos sueltos pasan al músculo que los rodea o se eliminan. La validación (`tools/validate_cleanup.py`) da:
+**Limpieza anatómica** (`myolens/cleanup.py`, activada por defecto): en cada corte, cada músculo se queda con su pieza principal, y los trozos sueltos pasan al músculo que los rodea o se eliminan. La validación (`tools/validate_cleanup.py`) da:
 - Dice frente a referencia manual sin cambios (0,7476 → 0,7476);
 - fragmentación en los casos reales de 1,107 a 1,018, menor en las 20 series.
 
 ## Gradación de la infiltración grasa (Mercuri estimado en T1)
-Módulo `muscledecode/grading.py`, basado en la rama de Marc (`marc-explainability`, solo la gradación, sin informe).
+Módulo `myolens/grading.py`, basado en la rama de Marc (`marc-explainability`, solo la gradación, sin informe).
 
 **Qué mide.** Para cada músculo, el **% de su volumen interior con señal de grasa**, que es la definición de Mercuri: 0 normal, 1 < 30 %, 2 30–60 %, 3 > 60 %, 4 completo. El grado 0 llega hasta el 5 % (en un adulto sano medimos un 1,9 % de fondo).
 
@@ -191,7 +191,7 @@ Además:
 | P10, 60 % | 0,68 (0,84 con dudosos) | 87 % · kappa 0,95 | 66 % · kappa 0,84 | 97 % / 54 % |
 | **P20, 50 %, interior + dudosos (actual)** | **0,94** | 83 % · kappa 0,94 | **66 % · ±1 grado 98 % · kappa 0,84** | **97 % / 56 %** |
 
-¹ `tools/grading_patterns.py`. Por cada par (músculo descrito como más afectado, músculo descrito como conservado) en los artículos de `Información/` (patrones extraídos por Marc en `muscledecode/patterns.json`, con fuente y página), cuenta si nuestro % de grasa es mayor en el primero. 0,5 = azar; 6 enfermedades con pares evaluables en T1 espín-eco (col6 0,67; lama2, lmna, ryr1, tpm3 y ttn 1,00), 32 pares. Corrección N4 y referencias locales (40 mm) no cambian la concordancia; las locales mejoran algo la simetría izquierda/derecha (mismo grado 0,76 → 0,80) y quedan como opción (`LOCAL_MM`), sin validar aún frente a PDFF.
+¹ `tools/grading_patterns.py`. Por cada par (músculo descrito como más afectado, músculo descrito como conservado) en los artículos de `Información/` (patrones extraídos por Marc en `myolens/patterns.json`, con fuente y página), cuenta si nuestro % de grasa es mayor en el primero. 0,5 = azar; 6 enfermedades con pares evaluables en T1 espín-eco (col6 0,67; lama2, lmna, ryr1, tpm3 y ttn 1,00), 32 pares. Corrección N4 y referencias locales (40 mm) no cambian la concordancia; las locales mejoran algo la simetría izquierda/derecha (mismo grado 0,76 → 0,80) y quedan como opción (`LOCAL_MM`), sin validar aún frente a PDFF.
 
 ² `tools/grading_bench.py`. MyoSegmenTUM con imagen agua + grasa (parecida a T1). La referencia es el % del volumen con PDFF ≥ 50 %, en adultos reales, infiltración sintética, niños sintéticos e infiltración difusa. La tabla da el grado exacto.
 

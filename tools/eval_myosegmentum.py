@@ -25,8 +25,8 @@ import numpy as np
 import SimpleITK as sitk
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from muscledecode.io_dicom import Volume  # noqa: E402
-from muscledecode.segment import MuscleMapSegmenter  # noqa: E402
+from myolens.io_dicom import Volume  # noqa: E402
+from myolens.segment import MuscleMapSegmenter  # noqa: E402
 
 GROUPS = {
     "QF": ["rectus femoris", "vastus lateralis", "vastus intermedius", "vastus medialis"],
@@ -137,7 +137,7 @@ def main():
 
 def render(folder, name, arr, lab, masks, t):
     import base64
-    from muscledecode.render import render_slice
+    from myolens.render import render_slice
     os.makedirs(folder, exist_ok=True)
     k = arr.shape[0] // 2
     code = {"QF": "vastus lateralis", "HS": "semitendinosus", "GR": "gracilis", "SA": "sartorius"}

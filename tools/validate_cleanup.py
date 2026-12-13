@@ -1,4 +1,4 @@
-"""Validate the anatomical clean-up (muscledecode/cleanup.py): same segmentation, before vs after.
+"""Validate the anatomical clean-up (myolens/cleanup.py): same segmentation, before vs after.
 
     python tools/validate_cleanup.py public public/*.zip     # Dice vs manual masks (adult + synthetic children)
     python tools/validate_cleanup.py cases "/path/casos"     # reference-free indicators on real series
@@ -14,10 +14,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from compare_scale_rules import plausibility  # noqa: E402
 from eval_myosegmentum import GROUPS, SIDE, dice, load_subject  # noqa: E402
-from muscledecode import analysis  # noqa: E402
-from muscledecode.cleanup import clean_labels  # noqa: E402
-from muscledecode.io_dicom import Volume, find_series, read_series  # noqa: E402
-from muscledecode.segment import MuscleMapSegmenter, totalseg_crosscheck  # noqa: E402
+from myolens import analysis  # noqa: E402
+from myolens.cleanup import clean_labels  # noqa: E402
+from myolens.io_dicom import Volume, find_series, read_series  # noqa: E402
+from myolens.segment import MuscleMapSegmenter, totalseg_crosscheck  # noqa: E402
 from synthetic_children import childify, simulate_infiltration  # noqa: E402
 
 

@@ -13,9 +13,9 @@ import pydicom
 from scipy.stats import spearmanr
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from muscledecode import grading as g
-from muscledecode.analysis import MIN_AREA_MM2
-from muscledecode.myosegmentum import REFERENCE_CSV, GROUP_CODES, SIDES, load_reference, load_stack
+from myolens import grading as g
+from myolens.analysis import MIN_AREA_MM2
+from myolens.myosegmentum import REFERENCE_CSV, GROUP_CODES, SIDES, load_reference, load_stack
 
 
 def proxy(q, prefix, stack, data):

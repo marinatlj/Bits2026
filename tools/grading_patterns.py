@@ -1,5 +1,5 @@
 """Real cases, no manual reference: does the fat grading reproduce the involvement patterns
-described in the literature for each disease? (muscledecode/patterns.json, extracted by Marc
+described in the literature for each disease? (myolens/patterns.json, extracted by Marc
 from the papers in 'Muscle Decode/Información', with file/page sources). Used here ONLY as a
 validation reference, not as a report.
 
@@ -18,10 +18,10 @@ from collections import defaultdict
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from muscledecode import grading, literature  # noqa: E402
-from muscledecode.io_dicom import find_series, read_series  # noqa: E402
-from muscledecode.pipeline import analyse_volume  # noqa: E402
-from muscledecode.segment import MuscleMapSegmenter  # noqa: E402
+from myolens import grading, literature  # noqa: E402
+from myolens.io_dicom import find_series, read_series  # noqa: E402
+from myolens.pipeline import analyse_volume  # noqa: E402
+from myolens.segment import MuscleMapSegmenter  # noqa: E402
 
 # name: (lean percentile, cut, interior, only identified, local refs mm, N4)
 CONFIGS = {
@@ -43,7 +43,7 @@ def configure(lean, cut, use_interior, only_identified, local_mm=0, _n4=False):
 def n4_volume(v):
     """Copy of the volume with N4 bias-field correction (SimpleITK, body mask, shrink 4), in memory."""
     import SimpleITK as sitk
-    from muscledecode import fatquant as fq
+    from myolens import fatquant as fq
     img = v.data.astype(np.float32)
     im = sitk.GetImageFromArray(img); im.SetSpacing((float(v.spacing[0]), float(v.spacing[1]), float(v.spacing[2])))
     mask = sitk.GetImageFromArray(np.stack([fq.body_mask(x) for x in img]).astype(np.uint8)); mask.CopyInformation(im)

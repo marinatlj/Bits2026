@@ -1,4 +1,4 @@
-"""Optional adult validation tab for the local MuscleDecode viewer."""
+"""Optional adult validation tab for the local MyoLens viewer."""
 from __future__ import annotations
 
 import os

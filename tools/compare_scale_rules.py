@@ -25,10 +25,10 @@ from scipy import ndimage
 from skimage.filters import threshold_otsu
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from muscledecode.io_dicom import find_series, read_series  # noqa: E402
-from muscledecode.pipeline import analyse_volume  # noqa: E402
-from muscledecode.segment import MuscleMapSegmenter, totalseg_crosscheck  # noqa: E402
-from muscledecode import analysis  # noqa: E402
+from myolens.io_dicom import find_series, read_series  # noqa: E402
+from myolens.pipeline import analyse_volume  # noqa: E402
+from myolens.segment import MuscleMapSegmenter, totalseg_crosscheck  # noqa: E402
+from myolens import analysis  # noqa: E402
 
 KEYS = ["muscles_found", "identified", "doubtful", "expected_not_found", "mean_confidence",
         "mean_tta_agreement", "side_check_pass_rate"]

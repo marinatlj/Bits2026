@@ -1,7 +1,7 @@
 # Patrones publicados de RM muscular
 
 Primera selección manual de 20 PDF del directorio Información. Las fichas de
-`muscledecode/patterns.json` resumen grupos y subtipos, con rutas relativas, SHA-256
+`myolens/patterns.json` resumen grupos y subtipos, con rutas relativas, SHA-256
 y páginas del PDF numeradas desde 1. No contienen copias de los artículos.
 Las listas indican afectación mayor y menor **relativa** en las cohortes descritas.
 No son estimaciones de sensibilidad ni una revisión sistemática. Verificar los

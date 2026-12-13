@@ -5,9 +5,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 if __name__ == "__main__":
-    from muscledecode.io_dicom import read_series
-    from muscledecode.pipeline import analyse_volume
-    from muscledecode.segment import MuscleMapSegmenter
+    from myolens.io_dicom import read_series
+    from myolens.pipeline import analyse_volume
+    from myolens.segment import MuscleMapSegmenter
     m = MuscleMapSegmenter()
     for s in sys.argv[1:]:
         r = analyse_volume(read_series(s), m, use_totalseg=True)

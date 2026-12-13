@@ -1,7 +1,7 @@
 import unittest
 
-from muscledecode import literature as lib, explainability as ex
-from muscledecode.example import example
+from myolens import literature as lib, explainability as ex
+from myolens.example import example
 
 
 class LiteratureTests(unittest.TestCase):

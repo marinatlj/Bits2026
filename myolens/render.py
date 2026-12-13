@@ -11,7 +11,18 @@ from scipy import ndimage
 from skimage.segmentation import find_boundaries
 
 
-def label_color(v: int) -> tuple[int, int, int]:
+PALETTES = {
+    "Estándar": ("55BFFF", "A69BFF", "36D7BB", "F58BAB", "73DBFF", "C4DC75"),
+    "Protanopia": ("49AFFF", "FFE377", "8475DA", "FFFADA", "38D6FF", "CC924B"),
+    "Deuteranopia": ("49C5FF", "FFD066", "8577EF", "BDEFFF", "F39450", "FCF6B1"),
+    "Tritanopia": ("39DCCF", "FF878B", "9AFCED", "C96491", "49A5B6", "FFD2D0"),
+}
+
+
+def label_color(v: int, palette=None) -> tuple[int, int, int]:
+    if palette:
+        colors = PALETTES[palette]
+        return tuple(bytes.fromhex(colors[(v - 1) % len(colors)]))
     h = (v * 0.61803398875) % 1.0
     r, g, b = colorsys.hsv_to_rgb(h, 0.85, 1.0)
     return int(r * 255), int(g * 255), int(b * 255)
@@ -35,7 +46,7 @@ def render_slice(img2d, lab2d, table, *, window=None, alpha=0.35, contours=True,
                  numbers: dict | None = None, highlight: int | None = None,
                  grid_n: int = 0, grid_cells: list | None = None, scale: int = 2,
                  uncertain2d=None, mask_bones=False, fat_signal2d=None,
-                 orientation: tuple[str, str] | None = None) -> str:
+                 orientation: tuple[str, str] | None = None, fat2d=None, palette=None) -> str:
     """Return a data-URI PNG. `numbers` maps label -> short id drawn at its centroid."""
     finite = np.isfinite(img2d)
     lo, hi = window or (np.percentile(img2d[finite], (1, 99.5)) if finite.any() else (0, 1))
@@ -47,23 +58,32 @@ def render_slice(img2d, lab2d, table, *, window=None, alpha=0.35, contours=True,
             if v and table.is_bone(int(v)):
                 lab[lab == v] = 0
     vals = [int(v) for v in np.unique(lab) if v]
+    colors = {v: label_color((numbers or {}).get(v, v) if palette else v, palette) for v in vals}
     for v in vals:
         m = lab == v
-        c = np.array(label_color(v), np.float32)
+        c = np.array(colors[v], np.float32)
         a = alpha * (2.0 if v == highlight else (0.4 if highlight else 1.0))
         rgb[m] = rgb[m] * (1 - a) + c * a
-    if fat_signal2d is not None:
-        rgb[fat_signal2d] = (255, 190, 30)
+    fat_color = (255, 93, 128) if palette == "Tritanopia" else (255, 190, 24)
+    if fat2d is not None:
+        fat_signal2d = fat2d if fat_signal2d is None else (fat_signal2d | fat2d)
+    if fat_signal2d is not None:  # voxels counted as fatty for the highlighted muscle
+        rgb[fat_signal2d] = fat_color
     if contours:
         b = find_boundaries(lab, mode="inner")
         for v in vals:
             mb = b & (lab == v)
-            rgb[mb] = (255, 255, 255) if v == highlight else label_color(v)
+            rgb[mb] = (255, 255, 255) if v == highlight else colors[v]
     if uncertain2d is not None:
-        disagreement = np.clip(uncertain2d, 0, 1)
-        intensity = disagreement[..., None] * (lab > 0)[..., None]
-        heat = np.stack([np.full_like(g,255), 210*(1-disagreement), 25*disagreement], -1)
-        rgb = rgb*(1-intensity) + heat*intensity
+        if uncertain2d.dtype == bool:  # hatch low-agreement voxels (accessible, colour-free)
+            hatch = np.zeros_like(uncertain2d, bool)
+            hatch[::3, :] = True
+            rgb[uncertain2d & hatch & (lab > 0)] = (255, 255, 255)
+        else:  # continuous disagreement -> heat overlay
+            disagreement = np.clip(uncertain2d.astype(np.float32), 0, 1)
+            intensity = disagreement[..., None] * (lab > 0)[..., None]
+            heat = np.stack([np.full_like(g, 255), 210 * (1 - disagreement), 25 * disagreement], -1)
+            rgb = rgb * (1 - intensity) + heat * intensity
     im = Image.fromarray(rgb.clip(0, 255).astype(np.uint8)).resize(
         (img2d.shape[1] * scale, img2d.shape[0] * scale), Image.NEAREST)
     d = ImageDraw.Draw(im)

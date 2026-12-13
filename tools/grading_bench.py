@@ -26,7 +26,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from eval_myosegmentum import GROUPS, SIDE, load_subject  # noqa: E402
-from muscledecode import fatquant as fq  # noqa: E402
+from myolens import fatquant as fq  # noqa: E402
 
 # (method, lean reference, fat percentile in the subcutaneous rim)
 METHODS = [("threshold", "pct35", 80), ("threshold-core", "pct20", 80), ("threshold-core-c60", "pct10", 80)]
@@ -137,7 +137,7 @@ def measure(img, labels_for_pool, group_masks_est, gt_masks, pdff, spacing):
 def run(a):
     seg = None
     if a.masks == "auto":
-        from muscledecode.segment import MuscleMapSegmenter
+        from myolens.segment import MuscleMapSegmenter
         seg = MuscleMapSegmenter()
     rng = np.random.default_rng(7)
     for z in a.zips:
@@ -163,8 +163,8 @@ def run(a):
                         pool_labels[msk[k]] = i
                     est_masks = msk
                 else:
-                    from muscledecode.io_dicom import Volume
-                    from muscledecode.cleanup import clean_labels
+                    from myolens.io_dicom import Volume
+                    from myolens.cleanup import clean_labels
                     vol = Volume(img.astype(np.float32), (1.0, 1.0, dz), np.diag([-1.0, -1.0, dz, 1.0]))
                     lab, _ = clean_labels(seg.segment(vol, tta=True, scales="auto")["labels"])
                     t = seg.table
