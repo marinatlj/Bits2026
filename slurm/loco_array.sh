@@ -5,7 +5,7 @@
 #
 #   sbatch slurm/loco_array.sh                  # full grid (9 cases x 4 configs)
 #   sbatch --array=0-8 slurm/loco_array.sh     # only config 0
-#   then: python loco_report.py results
+#   then: python experimentos/lora/loco_report.py results
 #
 # Override with env vars: MD_ACCOUNT, MD_QOS, PROJECT, CASES.
 #SBATCH --job-name=md_loco
@@ -38,4 +38,4 @@ export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 export nnUNet_raw=$TMPDIR nnUNet_preprocessed=$TMPDIR nnUNet_results=$TMPDIR
 export CUDA_CACHE_DISABLE=1
 
-python loco.py --cases "$CASES" --task-id "$SLURM_ARRAY_TASK_ID" --results results
+python experimentos/lora/loco.py --cases "$CASES" --task-id "$SLURM_ARRAY_TASK_ID" --results results

@@ -1,6 +1,6 @@
 """Real cases, no manual reference: does the fat grading reproduce the involvement patterns
 described in the literature for each disease? (myolens/patterns.json, extracted by Marc
-from the papers in 'Muscle Decode/Información', with file/page sources). Used here ONLY as a
+from the papers in docs/articulos, with file/page sources). Used here ONLY as a
 validation reference, not as a report.
 
 Pattern concordance of a case = over all pairs (muscle described as MORE affected, muscle

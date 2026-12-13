@@ -29,6 +29,7 @@ import torch
 import torch.distributed as dist
 import torch.nn.functional as F
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # repo root
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from myolens.io_dicom import Volume, find_series, read_series  # noqa: E402
 from myolens.lora import add_lora, lora_state, n_trainable  # noqa: E402

@@ -26,7 +26,7 @@ la valoración del patrón anatómico completo, la edad o la fase de la enfermed
 Para validar el
 conjunto adulto por separado, usar tools/eval_dixon.py --root con la carpeta
 extraída o definir MD_ADULT_VALIDATION antes de iniciar el visor. Se conserva
-tools/eval_myosegmentum.py para el benchmark de segmentación de Joel.
+tools/eval_myosegmentum.py para el benchmark de segmentación.
 
 ### Estabilidad y cobertura
 
@@ -43,7 +43,7 @@ se muestran aparte. Un solo lado puede aportar evidencia. Los recuentos
 no son independientes y no se ordenan como diagnósticos.
 
 Para reproducir el control de adultos, ejecutar
-`third_party/joel/Scripts/python -B tools/check_adults.py RUTA_ZIP --proxy`.
+`third_party/myolens-env/Scripts/python -B tools/check_adults.py RUTA_ZIP --proxy`.
 Solo admite el paquete público indicado. La suma de señales Dixon por índice
 es exploratoria, sin registro físico garantizado. Se usan máscaras manuales.
 El código de salida comprueba la reproducción del CSV, no la validez clínica.
@@ -109,7 +109,7 @@ Para reproducir el análisis local en el equipo configurado, desde la raíz:
 $env:PYTHONPATH="$PWD/tools/offline"
 $env:MD_BATCH=1
 $env:HF_HUB_OFFLINE=1
-third_party\joel\Scripts\python -B -u tools/audit_patterns.py
+third_party\myolens-env\Scripts\python -B -u tools/audit_patterns.py
 ```
 
 El control de señal uniforme prueba la lógica de abstención. No estima
@@ -130,5 +130,5 @@ Sin ello, normalizar coincidencias al 100 % induciría una precisión falsa.
 Pruebas sintéticas desde la raíz del proyecto con el entorno local
 
 ```powershell
-third_party\joel\Scripts\python -B -m unittest tools.test_literature tools.test_report tools.test_pattern_rank
+third_party\myolens-env\Scripts\python -B -m unittest tests.test_literature tests.test_report tests.test_pattern_rank
 ```

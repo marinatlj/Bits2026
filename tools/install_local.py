@@ -13,7 +13,7 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-ENV = ROOT / "third_party/joel"
+ENV = ROOT / "third_party/myolens-env"
 PY = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 MM = ROOT / "third_party/MuscleMap/scripts/models/wholebody/v1.4"
 TS = ROOT / "models/totalseg"
@@ -154,7 +154,7 @@ def main():
                MD_CASES=str(ROOT/"tools/offline"), PYTHONUTF8="1")
     subprocess.run([str(PY), "-B", str(Path(__file__).resolve()), "_verify"] +
                    (["--smoke"] if args.smoke else []), env=env, check=True)
-    print("Instalación verificada. En Windows abre Joel-local.cmd.")
+    print("Instalación verificada. En Windows abre Iniciar-MyoLens.cmd.")
 
 
 if __name__ == "__main__":

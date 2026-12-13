@@ -19,7 +19,7 @@ if not exist "%PYTHONPATH%\sitecustomize.py" (
 )
 set "PYTHONUTF8=1"
 set "MD_BATCH=1"
-set "MD_PYTHON=third_party\joel\Scripts\python.exe"
+set "MD_PYTHON=third_party\myolens-env\Scripts\python.exe"
 if not exist "%MD_PYTHON%" set "MD_PYTHON=.venv\Scripts\python.exe"
 if not exist "%MD_PYTHON%" (
     echo Crea el entorno con Python 3.11 siguiendo el README antes de abrir el visor.

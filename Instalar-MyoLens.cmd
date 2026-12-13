@@ -4,8 +4,8 @@ cd /d "%~dp0"
 set "PYTHONUTF8=1"
 set "PYTHONPATH="
 set "PYTHONHOME="
-if exist "third_party\joel\Scripts\python.exe" (
-    "third_party\joel\Scripts\python.exe" -B tools\install_local.py %*
+if exist "third_party\myolens-env\Scripts\python.exe" (
+    "third_party\myolens-env\Scripts\python.exe" -B tools\install_local.py %*
     goto done
 )
 py -3.11 -c "import sys" >nul 2>nul
@@ -27,5 +27,5 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-echo Listo. Abre Joel-local.cmd para analizar las series en local.
+echo Listo. Abre Iniciar-MyoLens.cmd para analizar las series en local.
 exit /b 0

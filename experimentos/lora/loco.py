@@ -24,6 +24,7 @@ import time
 
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))  # repo root
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from myolens.io_dicom import find_series, read_series  # noqa: E402
 from myolens.pipeline import analyse_volume  # noqa: E402

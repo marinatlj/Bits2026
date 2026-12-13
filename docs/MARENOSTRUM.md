@@ -34,11 +34,11 @@ MuscleMap no tiene conexión con Zenodo y usa automáticamente la copia local de
 ```bash
 # prueba rápida (1 GPU, ~10 min): 2 series de entrenamiento, 1 época
 srun --account=TODO --qos=acc_debug --gres=gpu:1 --cpus-per-task=20 -t 00:30:00 \
-     bash -c 'source .venv/bin/activate; TMPDIR=/dev/shm python loco.py --cases $CASES --fold-case sma --quick'
+     bash -c 'source .venv/bin/activate; TMPDIR=/dev/shm python experimentos/lora/loco.py --cases $CASES --fold-case sma --quick'
 # malla completa: 10 casos × 4 configuraciones = 40 GPUs
 sbatch slurm/loco_array.sh
 # resumen
-python loco_report.py results
+python experimentos/lora/loco_report.py results
 ```
 
 ## 4. Configuraciones (`loco.py`, CONFIGS)
@@ -61,4 +61,4 @@ python loco_report.py results
 - El adaptador **solo existe en memoria** durante cada tarea de `loco.py` y no se guarda nunca.
 - `TMPDIR` apunta a `/dev/shm` y se borra al terminar la tarea.
 - Logs y `results/` contienen solo métricas agregadas y nombres de serie anonimizados: **nada de imágenes ni máscaras**.
-- Para la demo con adaptador hay que entrenarlo con `train_adapter.py --out /dev/shm/...` y borrarlo después del hackathon.
+- Para la demo con adaptador hay que entrenarlo con `experimentos/lora/train_adapter.py --out /dev/shm/...` y borrarlo después del hackathon.

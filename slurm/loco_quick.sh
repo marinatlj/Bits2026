@@ -29,4 +29,4 @@ export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 CUDA_CACHE_DISABLE=1
 export nnUNet_raw=$TMPDIR nnUNet_preprocessed=$TMPDIR nnUNet_results=$TMPDIR
 nvidia-smi --query-gpu=name,memory.total --format=csv
 python -c "import torch; print('cuda', torch.cuda.is_available(), torch.cuda.get_device_name(0))"
-python loco.py --cases "$CASES" --fold-case "$FOLD" --quick --results results_quick
+python experimentos/lora/loco.py --cases "$CASES" --fold-case "$FOLD" --quick --results results_quick
