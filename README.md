@@ -142,6 +142,77 @@ Sin referencia experta no se puede demostrar que mejore. Solo se puede medir si 
 - **Fantoma sintético** (`muscledecode/phantom.py`): muslos inventados generados en memoria, con referencia y un salto de 12 mm. Es la opción "★ Fantoma sintético" del visor, para demos públicas sin datos de pacientes. Su anatomía es muy simplificada, así que no sirve como medida de precisión.
 - **Benchmark frente a referencia humana** (`tools/eval_myosegmentum.py`): Dice frente a las máscaras manuales de [MyoSegmenTUM](https://osf.io/svwa7/) (cuádriceps, isquiotibiales, grácil y sartorio, por lado). Lee los zips directamente. Resultado del modelo base: Dice ≈ 0,79 en 2 sujetos (0,83 en el paciente neuromuscular P001).
 
+## Niños sintéticos: validación de la adaptación de escala frente a referencia manual
+Los modelos y los datos etiquetados disponibles son de adultos. Por eso se transforman adultos de MyoSegmenTUM con segmentación manual en **"niños sintéticos"**:
+- se reduce el tamaño de imagen y máscaras por un factor medido en nuestros casos (muslo de 0,37–0,70 veces el adulto);
+- opcionalmente se usa contraste parecido a T1 (agua + grasa);
+- opcionalmente se simula infiltración grasa.
+
+El script es `tools/synthetic_children.py`, que se ejecuta en MareNostrum con `slurm/synthetic_children.sh`.
+
+| Factor de tamaño | Escala fija 1:1 | Escala automática |
+|---|---|---|
+| 1,0 (adulto) | 0,79 | 0,79–0,80 |
+| 0,5 | 0,44 | 0,74 |
+| 0,4 (≈ ryr1/tpm3) | **0,01** | **0,76** |
+
+Sin adaptación, el modelo falla por completo en niños pequeños.
+
+**Regla de elección de escala** (`tools/scale_study.py`, `tools/scale_rules.py`, `tools/compare_scale_rules.py`, `tools/robust_report.py`):
+- Una variante "meseta" (la mayor ampliación con ≥ p de la mejor puntuación) mejora en los sintéticos: 0,736 → 0,750 con p = 0,95.
+- En los casos reales no mejora los indicadores anatómicos y con p ≤ 0,90 los empeora.
+- **Por defecto se mantiene la regla de máxima puntuación** (`SCALE_RULE = "argmax"`). La meseta queda como opción.
+
+**Limpieza anatómica** (`muscledecode/cleanup.py`, activada por defecto): en cada corte, cada músculo se queda con su pieza principal, y los trozos sueltos pasan al músculo que los rodea o se eliminan. La validación (`tools/validate_cleanup.py`) da:
+- Dice frente a referencia manual sin cambios (0,7476 → 0,7476);
+- fragmentación en los casos reales de 1,107 a 1,018, menor en las 20 series.
+
+## Gradación de la infiltración grasa (Mercuri estimado en T1)
+Módulo `muscledecode/grading.py`, basado en la rama de Marc (`marc-explainability`, solo la gradación, sin informe).
+
+**Qué mide.** Para cada músculo, el **% de su volumen interior con señal de grasa**, que es la definición de Mercuri: 0 normal, 1 < 30 %, 2 30–60 %, 3 > 60 %, 4 completo. El grado 0 llega hasta el 5 % (en un adulto sano medimos un 1,9 % de fondo).
+
+**Cómo decide qué es grasa.** En cada corte se calibra con la propia imagen:
+- **músculo sano**: el **percentil 20** de los vóxeles musculares;
+- **grasa**: el percentil 80 de la grasa subcutánea (franja de 1,5–8 mm bajo la piel);
+- un vóxel es graso si supera la **mitad del camino** músculo→grasa;
+- el rango de grado sale de mover ese punto al 40 % y al 60 %.
+
+Además:
+- Solo se usa el interior del músculo.
+- Los músculos con contorno **dudoso** se gradúan con el aviso "grado orientativo"; los "no evaluables" no se gradúan.
+- La serie solo se gradúa si es un **T1 espín-eco** y en la imagen la grasa es claramente más brillante que el músculo. Las series de **inversión-recuperación** (TIRM/STIR, etiqueta DICOM `ScanningSequence = IR`) no se gradúan: en imagen de magnitud el músculo parcialmente graso puede pasar por el nulo y verse oscuro, así que la intensidad no ordena los tejidos por su grasa. En nuestra serie DMD TIRM, la gradación contradecía la literatura (0,33, peor que el azar).
+
+**Por qué esta configuración.** Es la única que queda arriba en los dos criterios de validación:
+
+| Configuración | Casos reales: concordancia con la literatura¹ | Referencia PDFF, máscaras manuales² | Referencia PDFF, nuestra segmentación² | Infiltración difusa (manual / auto) |
+|---|---|---|---|---|
+| Marc (P35, 50 %, contorno completo) | 0,76 | — | 61 % · kappa 0,79 | — / 44 % |
+| P10, 60 % | 0,68 (0,84 con dudosos) | 87 % · kappa 0,95 | 66 % · kappa 0,84 | 97 % / 54 % |
+| **P20, 50 %, interior + dudosos (actual)** | **0,94** | 83 % · kappa 0,94 | **66 % · ±1 grado 98 % · kappa 0,84** | **97 % / 56 %** |
+
+¹ `tools/grading_patterns.py`. Por cada par (músculo descrito como más afectado, músculo descrito como conservado) en los artículos de `Información/` (patrones extraídos por Marc en `muscledecode/patterns.json`, con fuente y página), cuenta si nuestro % de grasa es mayor en el primero. 0,5 = azar; 6 enfermedades con pares evaluables en T1 espín-eco (col6 0,67; lama2, lmna, ryr1, tpm3 y ttn 1,00), 32 pares. Corrección N4 y referencias locales (40 mm) no cambian la concordancia; las locales mejoran algo la simetría izquierda/derecha (mismo grado 0,76 → 0,80) y quedan como opción (`LOCAL_MM`), sin validar aún frente a PDFF.
+
+² `tools/grading_bench.py`. MyoSegmenTUM con imagen agua + grasa (parecida a T1). La referencia es el % del volumen con PDFF ≥ 50 %, en adultos reales, infiltración sintética, niños sintéticos e infiltración difusa. La tabla da el grado exacto.
+
+**Casos reales** (`tools/grading_cases.py`, agregados):
+- se gradúa el 84 % de los músculos (726 de 868);
+- izquierda y derecha coinciden dentro de ±1 grado en el 98 % de los pares;
+- revisión en el visor: el ámbar cae siempre dentro del músculo (0 píxeles en grasa subcutánea o hueso, 272 músculos), su número coincide con el % de la tabla, y los músculos descritos como afectados tienen más ámbar que los conservados;
+- tarda menos de 1 s por serie.
+
+**Probado y descartado:** fracción grasa lineal, mezcla de gaussianas, corrección N4, relleno de huecos, expansión del contorno (por envoltura y por probabilidad del modelo).
+
+**Limitaciones:**
+- En T1, los grados 0 y 1 se distinguen con poca seguridad (se muestra el rango).
+- Con infiltración difusa grave, la segmentación automática pierde parte del músculo graso y la gradación puede **subestimar**.
+- Los grados de los músculos dudosos son orientativos.
+
+En esta rama, **Señal T1** resalta en amarillo los píxeles contados por la gradación.
+El informe enlaza los cortes representativos e influyentes y separa los grados orientativos de los contrastes automáticos.
+La comprobación de Dixon se ejecuta por separado. El visor no requiere máscaras ni grados de experto.
+La concordancia por parejas de la tabla anterior evalúa el patrón conocido. La priorización del informe compara todas las fichas sobre cortes compartidos y puede abstenerse. Ambas pruebas reutilizan casos de desarrollo.
+
 ## Validación dejando un caso fuera (MareNostrum)
 `loco.py` entrena el adaptador con 9 casos y evalúa el modelo base y el modelo con LoRA en el 10.º. Se ejecutan 10 casos × 4 configuraciones como job array (`slurm/loco_array.sh`), y `loco_report.py` resume los resultados. Ver [slurm/README_marenostrum.md](slurm/README_marenostrum.md).
 

@@ -101,12 +101,27 @@ class MuscleMapSegmenter:
                                               overlap=self.overlap, mode="gaussian")
         return torch.softmax(logits.float()[..., :H, :W], dim=1)
 
-    def choose_scale(self, vol: Volume, candidates=(1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0),
-                     every: int = 3) -> tuple[float, list]:
+    # Scale-selection rule, validated on "synthetic children" (MyoSegmenTUM adults with manual
+    # masks shrunk to pediatric size, tools/scale_study.py + tools/scale_rules.py):
+    #   argmax  : highest score                                   -> Dice 0.759 (previous default)
+    #   plateau : LARGEST scale whose score >= PLATEAU_P x best   -> Dice 0.781 (oracle 0.791)
+    # The score is flat near the optimum and argmax sits on the small side of that plateau,
+    # systematically under-magnifying small children. PLATEAU_P was fitted leave-one-subject-out.
+    SCALE_CANDIDATES = (1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.5)
+    SCALE_RULE = "argmax"   # default kept until the plateau rule is confirmed on real cases
+    PLATEAU_P = 0.85
+
+    def choose_scale(self, vol: Volume, candidates=None, every: int = 3, rule: str | None = None,
+                     plateau_p: float | None = None) -> tuple[float, list]:
         """Pick the magnification that best fits this child's body size.
 
         Score = (fraction of the body mask covered by labels) x (mean confidence), computed
-        on every `every`-th slice. Returned table is shown to the user for transparency."""
+        on every `every`-th slice. Rule 'plateau' picks the largest scale within PLATEAU_P of the
+        best score; 'argmax' the best score. The table (with the chosen row flagged) is shown to
+        the user for transparency."""
+        candidates = candidates or self.SCALE_CANDIDATES
+        rule = rule or self.SCALE_RULE
+        p = plateau_p if plateau_p is not None else self.PLATEAU_P
         from scipy import ndimage
         from skimage.filters import threshold_otsu
         sub = Volume(data=vol.data[::every], spacing=vol.spacing, affine=vol.affine, name=vol.name)
@@ -121,7 +136,14 @@ class MuscleMapSegmenter:
             cf = float(r["confidence"][lab].astype(np.float32).mean()) if lab.any() else 0.0
             rows.append({"scale": sc, "coverage": round(cov, 3), "confidence": round(cf, 3),
                          "n_labels": int(len(np.unique(r["labels"])) - 1), "score": round(cov * cf, 4)})
-        best = max(rows, key=lambda r: r["score"])["scale"]
+        top = max(r["score"] for r in rows)
+        if rule == "argmax":
+            best = max(rows, key=lambda r: r["score"])["scale"]
+        else:
+            best = max(r["scale"] for r in rows if r["score"] >= p * top)
+        for r in rows:
+            r["chosen"] = r["scale"] == best
+            r["within_plateau"] = r["score"] >= p * top
         return best, rows
 
     def segment(self, vol: Volume, tta: bool = True, batch: int | None = None, progress=None,

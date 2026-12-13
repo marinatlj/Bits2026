@@ -33,8 +33,8 @@ class LiteratureTests(unittest.TestCase):
             if f["label"] not in (4,6):
                 continue
             n = 30 if f["label"] == 6 else 5
-            f["fat_infiltration"] = dict(grade=1, evidence=[
-                dict(slice=k, pixels=100, bright_pixels=n, low_count=n-1, high_count=n+1)
+            f["fat"] = dict(grade=1, evidence=[
+                dict(slice=k, n=100, fatty=n, lo=n-1, hi=n+1)
                 for k in (11,12)])
         self.assertFalse(self.pairs())
         data = lib.automatic_rows(self.r, [])
@@ -44,7 +44,7 @@ class LiteratureTests(unittest.TestCase):
 
     def test_one_vote_per_pair(self):
         def row(n):
-            return dict(pixels=100, bright_pixels=n, low_count=n-1, high_count=n+1)
+            return dict(n=100, fatty=n, lo=n-1, hi=n+1)
         data = {}
         for side in ("left", "right"):
             for k in (0,1):
@@ -59,13 +59,13 @@ class LiteratureTests(unittest.TestCase):
         lib.paired_signal(self.pattern,data,ex._jump,counts=tally,gaps=[True,False])
         self.assertEqual(tally["covered"],0)
 
-    def test_unstable_excluded(self):
+    def test_doubtful_excluded(self):
         r = example(graded=True)
         r["profiles"] = ex.build_profiles(r)
         self.assertIn('md-matrix',ex.report(r))
         self.assertTrue(lib.automatic_rows(r,[]))
         for f in r["findings"]:
-            f["fat_infiltration"]["sensitivity"] = ["revisar"]
+            f["status"] = "dudoso"
         self.assertFalse(lib.automatic_rows(r,[]))
 
     def test_incompatible(self):

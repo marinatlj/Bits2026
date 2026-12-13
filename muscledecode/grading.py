@@ -1,4 +1,19 @@
-"""Exploratory fatty infiltration grading on conventional axial T1 images."""
+"""Fatty-infiltration grading on conventional axial T1 (estimated Mercuri grade per muscle).
+
+Built on Marc's grading branch (marc-explainability) and re-validated (see README):
+  * measured: share of the muscle's INTERIOR volume whose T1 signal looks like fat (Mercuri's
+    definition: 0 normal, 1 < 30 %, 2 30-60 %, 3 > 60 %, 4 complete; 0 up to 5 %, measured
+    noise floor in a healthy adult 1.9 %)
+  * per slice: lean L = 20th percentile of the muscle voxels, fat F = 80th percentile of the
+    subcutaneous rim; fatty if I >= L + 0.5 (F - L); range with 0.4 / 0.6
+  * chosen because it is the only configuration on top of both checks: literature-pattern
+    concordance on the real cases (tools/grading_patterns.py, 0.94) and Dixon-PDFF reference
+    on public data (tools/grading_bench.py, +-1 grade 98 %, weighted kappa 0.84 end-to-end),
+    and it does not collapse in diffuse disease as the original 35th-percentile reference did
+  * 'dudoso' contours are graded but flagged as orientative; 'no evaluable' ones are not
+  * the series is graded only if it is spin-echo T1 (inversion recovery is refused: magnitude IR does
+    not order tissues by fat) and subcutaneous fat is clearly brighter than muscle in the image
+"""
 from __future__ import annotations
 
 import re
@@ -7,321 +22,168 @@ from collections import defaultdict
 import numpy as np
 from scipy import ndimage
 
+from . import fatquant as fq
 from .analysis import CONF_OK, TTA_OK
 from .io_dicom import Volume
 
-SCALE = "Mercuri modificado (estimación T1)"
+SCALE = "Mercuri estimado en T1 (% del volumen muscular con señal de grasa)"
 GRADE_NAMES = ("relativamente conservado", "leve", "moderado", "intenso", "casi completo")
-PRESERVED_MAX_PCT = 2.0
-NEAR_COMPLETE_MIN_PCT = 95.0
-MIN_SLICE_COVERAGE = 0.70
-MIN_REFERENCE_PIXELS = 30
-REFERENCE_RIM_MM = (1.5, 8.0)
-MAX_HOLE_FRACTION = 0.25
-MAX_UNSUPPORTED_FRACTION = 0.05
-MIN_NEIGHBOR_OVERLAP = 0.90
-THRESHOLD_SENSITIVITY = 0.05
-_CONNECTED_2D = np.ones((3, 3), dtype=bool)
-
-_INCOMPATIBLE_SEQUENCE = re.compile(
-    r"\b(?:t2\w*|stir\w*|flair\w*|pd(?:ff|fs|w)?|dixon\w*|opposed|"
-    r"dwi\w*|adc\w*|diffusion\w*|locali[sz]er\w*|scout|survey|t1[ -]*map\w*|"
-    r"water[ _-]*only|fat[ _-]*only|fat[ _-]*(?:sat\w*|sup\w*)|"
-    r"fatsat\w*|dark[ _-]*fat|fs|spair|spir|tirm)\b",
-    re.IGNORECASE,
-)
+PRESERVED_MAX_PCT = 5.0
+LEAN_PERCENTILE = 20           # lean reference: darker (residual healthy) muscle tissue of the slice
+CUT, CUT_RANGE = 0.5, (0.4, 0.6)
+USE_INTERIOR = True
+ONLY_IDENTIFIED = False        # also grade 'dudoso' contours (flagged as orientative): better pattern concordance
+LOCAL_MM = 0                   # >0: lean/fat references from muscle and subcutaneous fat within this distance
+                               # of the muscle (compensates coil-sensitivity / bias-field gradients)
+MIN_SLICE_COVERAGE = 0.70      # graded voxels / voxels of the muscle in its slices
+MIN_SLICES = 2
+MIN_FAT_MUSCLE_RATIO = 1.3     # subcutaneous fat must be clearly brighter than muscle (T1 without fat-sat)
 
 
-def _grade(percent: float) -> int:
-    if percent <= PRESERVED_MAX_PCT:
+def grade_of(pct: float) -> int:
+    if pct <= PRESERVED_MAX_PCT:
         return 0
-    if percent < 30:
+    if pct < 30:
         return 1
-    if percent <= 60:
+    if pct <= 60:
         return 2
-    if percent < NEAR_COMPLETE_MIN_PCT:
+    if pct < 95:
         return 3
     return 4
 
 
-def _series_issue(vol: Volume) -> str | None:
-    normal = vol.affine[:3, 2]
-    if abs(normal[2]) < 0.9 * np.linalg.norm(normal) or not np.any(normal):
-        return "la serie no es axial"
-    sequence = " ".join(str(vol.meta.get(key, "")) for key in
-                        ("series_description", "sequence_name", "scan_options", "image_type")).replace("_", " ")
-    if vol.meta.get("modality") not in (None, "", "MR") or _INCOMPATIBLE_SEQUENCE.search(sequence):
-        return "se requiere una RM T1 convencional sin supresión grasa"
-    # Protocol names can describe several acquisitions. Use the protocol only
-    # as a fallback when the series-level metadata does not identify a T1.
-    protocol = str(vol.meta.get("protocol_name", "")).replace("_", " ")
-    if not re.search(r"\bt1\w*", sequence, re.IGNORECASE) and _INCOMPATIBLE_SEQUENCE.search(protocol):
-        return "se requiere una RM T1 convencional sin supresión grasa"
-    if not vol.meta.get("synthetic") and "t1" not in (sequence + " " + protocol).lower():
-        return "los metadatos no confirman la ponderación T1"
-    return None
+def grade_label(g: int | None) -> str:
+    return "no evaluable" if g is None else f"{g} · {GRADE_NAMES[g]}"
 
 
-def _slice_threshold(image: np.ndarray, labels: np.ndarray, reliable_muscle: np.ndarray,
-                     spacing_yx: tuple[float, float]) -> tuple[float, float] | None:
-    finite = np.isfinite(image)
-    if finite.sum() < MIN_REFERENCE_PIXELS:
-        return None
-    low, high = map(float, np.percentile(image[finite], (2, 98)))
-    if high <= low:
-        return None
-    foreground = finite & (image > low + 0.12 * (high - low))
-    body = ndimage.binary_fill_holes(foreground)
-    depth = ndimage.distance_transform_edt(np.pad(body, 1), sampling=spacing_yx)[1:-1, 1:-1]
-    near_skin = (depth >= REFERENCE_RIM_MM[0]) & (depth <= REFERENCE_RIM_MM[1])
-    y = np.arange(image.shape[0])
-    x = np.arange(image.shape[1])
-    fov_y = np.minimum(y + 1, image.shape[0] - y) * spacing_yx[0]
-    fov_x = np.minimum(x + 1, image.shape[1] - x) * spacing_yx[1]
-    near_skin &= depth < np.minimum(fov_y[:, None], fov_x[None, :])
-    peripheral = image[near_skin & foreground & (labels == 0)]
-    muscle = image[reliable_muscle & foreground]
-    if min(peripheral.size, muscle.size) < MIN_REFERENCE_PIXELS:
-        return None
-
-    # Use the lower-intensity part of the muscle pool so bright inclusions do not
-    # set the lean reference. The exterior rim provides the bright reference.
-    lean_low, lean = map(float, np.percentile(muscle, (10, 35)))
-    fat = float(np.percentile(peripheral, 80))
-    contrast = fat - lean
-    if contrast < max(0.20 * (high - low), 2 * (lean - lean_low)):
-        return None
-    return lean + 0.5 * contrast, THRESHOLD_SENSITIVITY * contrast
+def interior(mask):
+    """Muscle interior (1-pixel erosion) unless too thin; border voxels mix with fascia/perimuscular fat."""
+    core = ndimage.binary_erosion(mask)
+    return core if core.sum() >= max(10, 0.3 * mask.sum()) else mask
 
 
-def _enclosed_pixels(labels: np.ndarray, k: int, label: int, mask: np.ndarray, box: tuple[slice, slice],
-                     slices: set[int]) -> tuple[np.ndarray | None, bool]:
-    """Return background pixels enclosed by this muscle and backed by adjacent contours."""
-    local = mask[box]
-    holes = ndimage.binary_fill_holes(local, structure=_CONNECTED_2D) & ~local
-    if not holes.any():
-        return None, False
-
-    components, _ = ndimage.label(holes, structure=_CONNECTED_2D)
-    candidates = []
-    for component, bounds in enumerate(ndimage.find_objects(components), start=1):
-        footprint = components[bounds] == component
-        if np.any(labels[k][box][bounds][footprint] != 0):
-            continue
-        candidates.append((bounds, footprint))
-    size = sum(np.count_nonzero(footprint) for _, footprint in candidates)
-    if not size:
-        return None, False
-    proposed_area = local.sum() + size
-    if size > MAX_HOLE_FRACTION * proposed_area:
-        return None, True
-    neighbors = [neighbor for neighbor in (k - 1, k + 1) if neighbor in slices]
-    if not neighbors:
-        return None, bool(size >= MAX_UNSUPPORTED_FRACTION * proposed_area)
-    supported = [ndimage.binary_fill_holes(labels[neighbor] == label, structure=_CONNECTED_2D)[box]
-                 for neighbor in neighbors]
-    added = np.zeros_like(local)
-    unsupported = 0
-    for bounds, footprint in candidates:
-        if any(support[bounds][footprint].mean() < MIN_NEIGHBOR_OVERLAP for support in supported):
-            unsupported += np.count_nonzero(footprint)
-        else:
-            added[bounds] |= footprint
-    if unsupported >= MAX_UNSUPPORTED_FRACTION * proposed_area:
-        return None, True
-    y, x = np.nonzero(added)
-    if not y.size:
-        return None, False
-    return ((y + box[0].start) * mask.shape[1] + x + box[1].start).astype(np.int32), False
-
-
-def _measure_slice(image: np.ndarray, mask: np.ndarray, area: int, k: int,
-                   calibration: tuple[float, float] | None, added: np.ndarray | None = None) -> dict | None:
-    if calibration is None:
-        return None
-    samples = image[mask]
-    samples = samples[np.isfinite(samples)]
-    if samples.size < 0.95 * area:
-        return None
-    threshold, delta = calibration
-    bright = int(np.count_nonzero(samples >= threshold))
-    # Perturb the contour by one pixel to detect peripheral signal dependence.
-    core = image[ndimage.binary_erosion(mask)]
-    core = core[np.isfinite(core)]
-    return {
-        "slice": k, "threshold": threshold, "pixels": int(samples.size), "bright_pixels": bright,
-        "bright_pct": 100 * bright / samples.size,
-        "core_pixels": int(core.size), "core_bright": int(np.count_nonzero(core >= threshold)),
-        "low_count": int(np.count_nonzero(samples >= threshold + delta)),
-        "high_count": int(np.count_nonzero(samples >= threshold - delta)),
-        "recovered_pixels": int(np.isfinite(image.flat[added]).sum()) if added is not None else 0,
-        "added": added,
-    }
-
-
-def _empty_estimate(reason: str | None) -> dict:
-    return {"grade": None, "bright_pct": None, "reason": reason, "evidence_slice": None, "evidence": [],
-            "grade_range": None, "recovered_pixels": 0}
-
-
-def _estimate(rows: list[dict], expected: int, min_slices: int, *, rejected_holes: bool = False) -> dict:
-    pixels = sum(row["pixels"] for row in rows)
-    if len(rows) < min_slices or pixels < MIN_SLICE_COVERAGE * expected:
-        reason = ("huecos demasiado grandes o sin respaldo en cortes vecinos" if rejected_holes
-                  else "contraste o cobertura insuficientes en los cortes útiles")
-        return _empty_estimate(f"{reason} ({len(rows)} cortes útiles, {pixels/max(1,expected):.0%} de píxeles cubiertos)")
-    percent = 100 * sum(row["bright_pixels"] for row in rows) / pixels
-    best = min(rows, key=lambda row: (abs(row["bright_pct"] - percent), -row["pixels"]))
-    low_grade = _grade(100 * sum(row["low_count"] for row in rows) / pixels)
-    high_grade = _grade(100 * sum(row["high_count"] for row in rows) / pixels)
-    grade = _grade(percent)
-    core_n = sum(r["core_pixels"] for r in rows)
-    core_pct = 100 * sum(r["core_bright"] for r in rows) / core_n if core_n else None
-    flags = []
-    if low_grade != high_grade:
-        flags.append("el grado cambia al variar el umbral")
-    if core_pct is None:
-        flags.append("sin interior para verificar el contorno")
-    elif _grade(core_pct) != grade:
-        flags.append("el grado cambia al retirar un píxel del borde")
-    bright = sum(r["bright_pixels"] for r in rows)
-    influential = [r["slice"] for r in rows if pixels > r["pixels"] and
-                   _grade(100*(bright-r["bright_pixels"])/(pixels-r["pixels"])) != grade]
-    if influential:
-        flags.append("el grado depende de un corte individual")
-    return {
-        "sensitivity": flags, "influential": influential, "core_pct": core_pct,
-        "coverage": pixels/max(1,expected), "grade": grade, "bright_pct": percent, "reason": None,
-        "evidence_slice": best["slice"], "evidence": rows, "grade_range": (low_grade, high_grade),
-        "recovered_pixels": sum(row["recovered_pixels"] for row in rows),
-    }
-
-
-def grade_findings(vol: Volume, seg: dict, findings: list[dict], missing: list[dict],
-                   pdff: np.ndarray | None = None) -> None:
-    """Attach grades and their supporting slices to the segmentation findings in memory."""
-    issue = _series_issue(vol)
-    labels = seg["labels"]
-    automatic = seg["confidence"] is not None
-    if pdff is not None and pdff.shape != labels.shape:
-        raise ValueError("El mapa PDFF debe estar alineado con la serie T1")
-    by_slice = defaultdict(list)
+def grade_findings(vol: Volume, seg: dict, findings: list[dict], missing: list[dict], table=None) -> dict:
+    """Attach finding['fat'] to every muscle (in memory) and return a series-level summary."""
+    labels, conf, agree = seg["labels"], seg["confidence"], seg["tta_agree"]
+    spacing_yx = (float(vol.spacing[1]), float(vol.spacing[0]))
     eligible = {}
-    for finding in findings:
-        if finding["is_bone"]:
+    for f in findings:
+        if f["is_bone"]:
             continue
-        reason = issue
-        if reason is None and finding["status"] != "identificado":
-            reason = "contorno muscular no fiable"
-        slices = finding["slices"]
-        if reason is None and len(slices) < MIN_SLICE_COVERAGE * (slices[-1] - slices[0] + 1):
+        reason = None
+        if f["status"] == "no evaluable" or (ONLY_IDENTIFIED and f["status"] != "identificado"):
+            reason = "contorno muscular no fiable (" + f["status"] + ")"
+        elif len(f["slices"]) < MIN_SLICE_COVERAGE * (f["slices"][-1] - f["slices"][0] + 1):
             reason = "el contorno tiene demasiados cortes intermedios sin segmentar"
-        finding["fat_infiltration"] = _unassessable(reason, automatic=automatic)
+        f["fat"] = _unassessable(reason)
         if reason is None:
-            label = finding["label"]
-            eligible[label] = finding
-            for k in slices:
-                by_slice[k].append(label)
+            eligible[f["label"]] = f
+    for m in missing:
+        m["fat"] = _unassessable("músculo no detectado")
 
-    for finding in missing:
-        finding["fat_infiltration"] = _unassessable("músculo no detectado", automatic=automatic)
+    # inversion recovery (TIRM/STIR...): magnitude images do not order tissues by fat content
+    # (partially fatty muscle can pass through the null and look dark), so the T1 rule does not apply
+    name = " ".join(str(vol.meta.get(k, "")) for k in ("series_description", "protocol_name")).lower()
+    if "IR" in vol.meta.get("scanning_sequence", []) or re.search(r"\b(tirm|stir|psir)\b", name):
+        why = ("secuencia de inversión-recuperación (" + (vol.meta.get("series_description") or "IR") + "): "
+               "la intensidad no aumenta de forma fiable con la grasa, se necesita un T1 espín-eco sin supresión grasa")
+        for f in eligible.values():
+            f["fat"] = _unassessable(why)
+        return {"scale": SCALE, "fat_muscle_ratio": None, "series_gradable": False, "reason": why}
 
-    original_rows = defaultdict(list)
-    original_pixels = defaultdict(int)
-    assessed = defaultdict(list)
-    quantitative = defaultdict(list)
-    expected_pixels = defaultdict(int)
-    excluded_holes = defaultdict(list)
-    slice_sets = {label: set(finding["slices"]) for label, finding in eligible.items()}
-    gaps = vol.meta.get("gap_after", [])
-    for k, values in by_slice.items():
-        image, lab = vol.data[k], labels[k]
-        reliable = np.isin(lab, values)
-        if automatic:
-            reliable &= (seg["confidence"][k] >= CONF_OK) & (seg["tta_agree"][k] >= TTA_OK)
-        calibration = _slice_threshold(image, lab, reliable, vol.spacing[:2][::-1])
-        bounds = ndimage.find_objects(lab) if automatic else None
-        for label in values:
-            mask = lab == label
-            total = int(mask.sum())
-            original_pixels[label] += total
-            expected_pixels[label] += total
-            if mask[[0, -1], :].any() or mask[:, [0, -1]].any():
+    # per-slice calibration with the reliable voxels of the graded muscles
+    calib, ratios, local_src = {}, [], {}
+    by_slice = defaultdict(list)
+    for lab_v, f in eligible.items():
+        for k in f["slices"]:
+            by_slice[k].append(lab_v)
+    for k, vals in by_slice.items():
+        pool = np.isin(labels[k], vals) & (conf[k] >= CONF_OK) & (agree[k].astype(np.float32) >= TTA_OK)
+        ref = fq.references(vol.data[k], labels[k], pool, spacing_yx, lean=f"pct{LEAN_PERCENTILE}", fat_pct=80)
+        if ref is not None:
+            L, F, rim = ref
+            calib[k] = (L, F)
+            if LOCAL_MM:
+                local_src[k] = (pool, rim)
+            ratios.append(F / max(L, 1e-6))
+    contrast = float(np.median(ratios)) if ratios else None
+    if contrast is None or contrast < MIN_FAT_MUSCLE_RATIO:
+        measured = "" if contrast is None else f" (cociente grasa/músculo {contrast:.2f})"
+        why = ("la grasa subcutánea no es claramente más brillante que el músculo" + measured +
+               ": la serie no parece un T1 sin supresión grasa, o no tiene contraste suficiente para graduar")
+        for f in eligible.values():
+            f["fat"] = _unassessable(why)
+        return {"scale": SCALE, "fat_muscle_ratio": contrast, "series_gradable": False, "reason": why}
+
+    for lab_v, f in eligible.items():
+        rows, expected = [], 0
+        for k in f["slices"]:
+            mask = labels[k] == lab_v
+            expected += int(mask.sum())
+            if k not in calib or mask[[0, -1], :].any() or mask[:, [0, -1]].any():
+                continue  # no calibration, or the muscle is cut by the field of view
+            if ONLY_IDENTIFIED and (conf[k][mask].mean() < CONF_OK or agree[k][mask].astype(np.float32).mean() < TTA_OK):
+                continue  # an uncertain piece must not set the grade
+            L, F = calib[k]
+            if LOCAL_MM and k in local_src:
+                L, F = _local_refs(vol.data[k], mask, *local_src[k], spacing_yx, L, F)
+            vals = vol.data[k][interior(mask) if USE_INTERIOR else mask]
+            vals = vals[np.isfinite(vals)]
+            if vals.size < 10:
                 continue
-            # A small uncertain island must not determine a muscle's T1 grade.
-            if automatic:
-                local_conf = seg["confidence"][k][mask].mean(dtype=np.float64)
-                local_agree = seg["tta_agree"][k][mask].mean(dtype=np.float64)
-                if not (local_conf >= CONF_OK and local_agree >= TTA_OK):
-                    continue
-            original = _measure_slice(image, mask, total, k, calibration)
-            if automatic and original is not None:
-                original_rows[label].append(original)
-            added, uncertain = (None, False) if bounds is None else _enclosed_pixels(
-                labels, k, label, mask, bounds[label - 1],
-                {j for j in slice_sets[label] if abs(j-k) == 1
-                 and not (min(j,k) < len(gaps) and gaps[min(j,k)])})
-            if uncertain:
-                excluded_holes[label].append(k)
-                continue
-            if added is not None:
-                mask.flat[added] = True
-                expected_pixels[label] += len(added)
-                total += len(added)
-            if pdff is not None:
-                fractions = pdff[k][mask]
-                valid = np.isfinite(fractions) & (fractions >= 0) & (fractions <= 100)
-                fractions = fractions[valid]
-                if fractions.size >= 0.95 * total:
-                    quantitative[label].append({
-                        "slice": k, "pixels": int(fractions.size), "pct": float(fractions.mean(dtype=np.float64)),
-                        "added": added,
-                    })
-            measured = original if added is None else _measure_slice(image, mask, total, k, calibration, added)
-            if measured is not None:
-                assessed[label].append(measured)
-
-    min_slices = min(2, vol.n_slices)
-    for label, finding in eligible.items():
-        result = finding["fat_infiltration"]
-        result["excluded_hole_slices"] = len(excluded_holes[label])
-        result["excluded_hole_indices"] = excluded_holes[label]
-        if automatic:
-            original = _estimate(original_rows[label], original_pixels[label], min_slices)
-            result["before"] = original
-            result["original_pct"] = original["bright_pct"]
-        result.update(_estimate(assessed[label], expected_pixels[label], min_slices,
-                                rejected_holes=bool(excluded_holes[label])))
-        if automatic and result["grade"] is not None and result["recovered_pixels"] and original["grade"] != result["grade"]:
-            result["sensitivity"].append("la corrección del contorno modifica la estimación")
-        if pdff is not None:
-            rows = quantitative[label]
-            valid_pixels = sum(row["pixels"] for row in rows)
-            if (len(rows) >= min_slices
-                    and valid_pixels >= MIN_SLICE_COVERAGE * expected_pixels[label]):
-                pdff_pct = sum(row["pct"] * row["pixels"] for row in rows) / valid_pixels
-                best = min(rows, key=lambda row: (abs(row["pct"] - pdff_pct), -row["pixels"]))
-                result["pdff"] = {"pct": pdff_pct, "evidence_slice": best["slice"], "evidence": rows}
+            cuts = (CUT_RANGE[0], CUT, CUT_RANGE[1])
+            counts = {c: int((vals >= L + c * (F - L)).sum()) for c in cuts}
+            rows.append({"slice": int(k), "n": int(vals.size), "fatty": counts[CUT],
+                         "pct": 100.0 * counts[CUT] / vals.size, "lo": counts[CUT_RANGE[1]], "hi": counts[CUT_RANGE[0]],
+                         "threshold": float(L + CUT * (F - L)), "lean": float(L), "fat_ref": float(F)})
+        f["fat"] = _estimate(rows, expected)
+        if f["status"] != "identificado" and f["fat"]["grade"] is not None:
+            f["fat"]["flags"].insert(0, "grado orientativo: contorno dudoso (" + "; ".join(f["reasons"][:1]) + ")")
+    warning = None
+    if re.search(r"\b(spair|spir|fatsat|fat[ _-]?sat|dixon|t2)\b", name):
+        warning = (f"el nombre de la serie ('{vol.meta.get('series_description', '')}') sugiere supresión grasa o "
+                   f"no-T1; en la imagen la grasa sí es más brillante que el músculo (cociente {contrast:.2f}), "
+                   "así que se gradúa, pero conviene confirmarlo con el radiólogo")
+    return {"scale": SCALE, "fat_muscle_ratio": round(contrast, 2), "series_gradable": True, "reason": None,
+            "warning": warning,
+            "method": f"en cada corte, músculo sano = percentil {LEAN_PERCENTILE} del músculo y grasa = grasa subcutánea; "
+                      f"un vóxel es graso si supera el {int(CUT * 100)} % del camino músculo→grasa; interior del músculo; "
+                      f"grado 0 ≤ {PRESERVED_MAX_PCT:.0f} %, 1 < 30 %, 2 ≤ 60 %, 3 < 95 %, 4 ≥ 95 %"}
 
 
-def _unassessable(reason: str | None, *, automatic: bool) -> dict:
-    return {**_empty_estimate(reason), "before": _empty_estimate(reason) if automatic else None,
-            "original_pct": None, "pdff": None, "excluded_hole_slices": 0, "excluded_hole_indices": []}
+def _local_refs(image, mask, pool, rim, spacing_yx, L, F, min_px=60):
+    """Lean/fat references from tissue near the muscle; fall back to the slice values if too few pixels."""
+    near = ndimage.distance_transform_edt(~mask, sampling=spacing_yx) <= LOCAL_MM
+    lv, fv = image[near & pool], image[near & rim]
+    Ll = float(np.percentile(lv, LEAN_PERCENTILE)) if lv.size >= min_px else L
+    Fl = float(np.percentile(fv, 80)) if fv.size >= min_px else F
+    return (Ll, Fl) if Fl - Ll > 0.5 * (F - L) else (L, F)
 
 
-def compare_expert_grades(findings: list[dict], reference: dict[int, int], *, before: bool = False) -> dict:
-    """Compare one series using the MuscleMap label (one label per structure and side)."""
-    grades = {}
-    for finding in findings:
-        estimate = finding.get("fat_infiltration")
-        if before and estimate is not None:
-            estimate = estimate["before"]
-        if estimate is not None:
-            grades[finding["label"]] = estimate["grade"]
-    differences = [abs(grades[label] - expert) for label, expert in reference.items()
-                   if grades.get(label) is not None]
-    return {
-        "reference": len(reference), "compared": len(differences),
-        "unassessable": len(reference) - len(differences),
-        "exact": differences.count(0), "within_one": sum(diff <= 1 for diff in differences),
-    }
+def _estimate(rows, expected):
+    n = sum(r["n"] for r in rows)
+    if len(rows) < MIN_SLICES or n < MIN_SLICE_COVERAGE * max(1, expected) * 0.5:
+        return _unassessable(f"cortes útiles insuficientes ({len(rows)} cortes, "
+                             f"{100 * n / max(1, expected):.0f} % del músculo medible)")
+    pct = 100.0 * sum(r["fatty"] for r in rows) / n
+    lo = 100.0 * sum(r["lo"] for r in rows) / n
+    hi = 100.0 * sum(r["hi"] for r in rows) / n
+    g, g_lo, g_hi = grade_of(pct), grade_of(lo), grade_of(hi)
+    flags = []
+    if g_lo != g_hi:
+        flags.append(f"el grado varía entre {g_lo} y {g_hi} según el punto de corte")
+    fatty = sum(r["fatty"] for r in rows)
+    influential = [r["slice"] for r in rows if n > r["n"] and grade_of(100 * (fatty - r["fatty"]) / (n - r["n"])) != g]
+    if influential:
+        flags.append("el grado depende de " + ("un corte" if len(influential) == 1 else f"{len(influential)} cortes")
+                     + f" ({', '.join(map(str, influential[:4]))})")
+    best = max(rows, key=lambda r: (-abs(r["pct"] - pct), r["n"]))
+    return {"grade": g, "grade_name": grade_label(g), "pct": round(pct, 1), "pct_range": (round(lo, 1), round(hi, 1)),
+            "grade_range": (g_lo, g_hi), "evidence_slice": best["slice"], "evidence": rows, "n_slices": len(rows),
+            "coverage": round(n / max(1, expected), 2), "flags": flags, "influential": influential, "reason": None}
+
+
+def _unassessable(reason):
+    return {"grade": None, "grade_name": grade_label(None), "pct": None, "pct_range": None, "grade_range": None,
+            "evidence_slice": None, "evidence": [], "n_slices": 0, "coverage": None,
+            "flags": [], "reason": reason}

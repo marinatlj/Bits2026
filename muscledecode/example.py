@@ -43,9 +43,10 @@ def example(*, graded=False):
     findings = analysis.muscle_findings(volume, seg, table, regions)
     from .grading import grade_findings
     volume.meta["synthetic"] = True
+    summary = None
     if graded:
-        grade_findings(volume, seg, findings, [])
-    return {"volume": volume, "seg": seg, "regions": regions, "findings": findings,
+        summary = grade_findings(volume, seg, findings, [])
+    return {"fat_summary": summary, "volume": volume, "seg": seg, "regions": regions, "findings": findings,
             "missing": [], "table": table, "fat": {} if graded else {1: [
                 {"slice": 12, "grade": "Ejemplo simulado · grado 2",
                  "basis": "Anotación ficticia para mostrar la trazabilidad del informe."}]}}

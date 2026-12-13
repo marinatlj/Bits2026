@@ -22,3 +22,5 @@ logs/
 *.zip
 
 /data/validacion_adultos/
+# Local bundles to share with teammates (weights, public data)
+compartir/

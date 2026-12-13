@@ -9,14 +9,13 @@ patrones con especialistas antes de cualquier uso clínico.
 
 ## Comparaciones automáticas de señal T1
 
-Integración selectiva de la rama codex/gradacion-infiltracion-grasa (a56322a).
-El campo fat_infiltration de cada hallazgo contiene el grado exploratorio de la
-serie, los píxeles brillantes, el intervalo de sensibilidad al umbral y el corte
-representativo. Los cortes de una misma serie se ponderan por píxeles para el
-grado. No se convierte el grado global en una anotación por corte.
+El campo `fat` de cada hallazgo procede de `grading`. El grado Mercuri estimado
+se calcula por músculo y lado ponderando por píxeles medidos. La vista **Señal T1**
+marca en amarillo el interior que supera o iguala el umbral del corte.
+Los músculos demasiado finos usan la máscara completa. Los contornos dudosos
+solo dan grados orientativos. No se gradúan series de inversión-recuperación
+ni series sin contraste suficiente. Revise las advertencias de protocolo.
 
-El visor muestra la señal brillante en amarillo y los bordes recuperados en cian.
-No se recuperan huecos usando vecinos separados por saltos de adquisición.
 Los contrastes automáticos usan la media de porcentajes por corte, con igual
 peso por corte, en al menos dos cortes contiguos comunes del mismo lado con controles
 de identificación, confianza y acuerdo. Solo se indica el sentido si las bandas
@@ -24,17 +23,18 @@ de sensibilidad al umbral quedan separadas. No se interpreta el recuento de
 comparaciones como probabilidad o diagnóstico. Los contrastes no sustituyen
 la valoración del patrón anatómico completo, la edad o la fase de la enfermedad.
 
-Dixon requiere un NIfTI local ya registrado y la unidad correcta. La coincidencia
-de geometría no demuestra por sí sola el registro anatómico. Para validar el
+Para validar el
 conjunto adulto por separado, usar tools/eval_dixon.py --root con la carpeta
 extraída o definir MD_ADULT_VALIDATION antes de iniciar el visor. Se conserva
 tools/eval_myosegmentum.py para el benchmark de segmentación de Joel.
 
 ### Estabilidad y cobertura
 
-El grado central queda visible. Se marca para revisión si cambia al mover el
-umbral, retirar un píxel periférico, omitir un corte o recuperar el contorno.
-Esas estimaciones quedan fuera de la tabla automática. Cada par muscular
+El informe muestra el intervalo al variar el umbral entre el 40 y el 60 %
+de la distancia entre las referencias de músculo y grasa. Enlaza los cortes
+cuya retirada cambia el grado. Los contrastes usan directamente las bandas
+por corte, incluso si cambia el grado global. Solo entran contornos identificados.
+Cada par muscular
 cuenta una vez. Los tramos separados por saltos de adquisición se analizan
 por separado. Solo se indica un sentido cuando coincide en todos los cortes
 de cada tramo válido y entre lados disponibles. La comparación queda
@@ -79,8 +79,8 @@ series de una misma carpeta para evitar contar cada serie como un acierto.
 La carpeta es una unidad provisional, sin confirmación de paciente único.
 La etiqueta del directorio se consulta después de la inferencia. Las series
 se procesan sin TotalSegmentator. La comparación excluye los cortes con
-confianza media inferior a 0,60 o acuerdo inferior a 0,80 también durante
-la estimación T1. Siguen en el denominador de cobertura.
+confianza media inferior a 0,60 o acuerdo inferior a 0,80 para las comparaciones.
+La gradación global de la rama grading puede incluir esos cortes.
 
 Cada pareja aporta +1 por corte con separación en el sentido de la ficha,
 −1 en sentido contrario y 0 con bandas solapadas. Se promedian los cortes

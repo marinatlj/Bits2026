@@ -7,7 +7,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from muscledecode import literature as lib, explainability, grading
+from muscledecode import literature as lib, explainability
 from muscledecode.io_dicom import find_series, read_series
 from muscledecode.pipeline import analyse_volume
 from muscledecode.segment import MuscleMapSegmenter
@@ -15,9 +15,9 @@ from muscledecode.segment import MuscleMapSegmenter
 
 def measure(volume, model):
     volume.name = ""
-    if grading._series_issue(volume):
-        return None
     result = analyse_volume(volume, model, use_totalseg=False)
+    if not result["fat_summary"]["series_gradable"]:
+        return None
     result["profiles"] = explainability.build_profiles(result)
     flat = [k for k, image in enumerate(volume.data)
             if not np.isfinite(image).all() or image.max() == image.min()]

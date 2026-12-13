@@ -1,5 +1,6 @@
 """Audit the public two-adult archive only. Never pass challenge cases."""
 import argparse
+from dataclasses import replace
 import io
 from pathlib import Path
 import sys
@@ -29,33 +30,22 @@ def proxy(q, prefix, stack, data):
         raise ValueError("Incompatible dimensions")
     signal = water + fat
     ids = sorted(int(i) for i in np.unique(labels) if i)
-    masks = labels > 0
-    calibration = [g._slice_threshold(x, lab, m, vol.spacing[:2][::-1])
-                   for x, lab, m in zip(signal, labels, masks)]
-    rows = []
+    findings = []
     for label in ids:
-        ref = next(r for r in data["rows"] if r["label"] == label)
-        m = labels == label
-        if m.sum() != ref["voxels"]:
-            raise ValueError("Overlapping manual masks: do not use merged labels")
-        area = m.sum(axis=(1,2))
+        area = (labels == label).sum(axis=(1, 2))
         cuts = np.flatnonzero(area * np.prod(vol.spacing[:2]) >= MIN_AREA_MM2)
-        evidence = []
-        for k in cuts:
-            mask = m[k]
-            if mask[[0,-1]].any() or mask[:,[0,-1]].any():
-                continue
-            row = g._measure_slice(signal[k], mask, int(area[k]), k, calibration[k])
-            if row:
-                evidence.append(row)
-        if not len(cuts) or len(cuts) < g.MIN_SLICE_COVERAGE * (cuts[-1]-cuts[0]+1):
-            print("Cobertura discontinua", ref["group"], ref["side"],len(cuts))
-            continue
-        est = g._estimate(evidence, int(area[cuts].sum()), 2)
-        if est["grade"] is None:
-            print("Cobertura insuficiente",ref["group"],ref["side"],len(evidence),"/",len(cuts),"calibrados",sum(calibration[k] is not None for k in cuts))
+        if cuts.size:
+            findings.append(dict(label=label, slices=cuts.tolist(), status="identificado", is_bone=False))
+    seg = dict(labels=labels, confidence=np.ones_like(signal), tta_agree=np.ones_like(signal))
+    g.grade_findings(replace(vol, data=signal), seg, findings, [])
+    rows = []
+    for f in findings:
+        ref = next(r for r in data["rows"] if r["label"] == f["label"])
+        if (labels == f["label"]).sum() != ref["voxels"]:
+            raise ValueError("Overlapping manual masks: do not use merged labels")
+        est = f["fat"]
         if est["grade"] is not None:
-            rows.append((ref["group"], ref["mean"], est["grade"], est["bright_pct"],bool(est["sensitivity"]),est["core_pct"]))
+            rows.append((ref["group"], ref["mean"], est["grade"], est["pct"], bool(est["flags"])))
     return rows
 
 
@@ -63,12 +53,12 @@ def summarize(rows):
     if not rows:
         print("Sin estimaciones")
         return
-    _, ff, grades, bright, flagged, core = zip(*rows)
+    _, ff, grades, bright, flagged = zip(*rows)
     print("Revisar estabilidad",sum(flagged),"/",len(rows))
     def rho(x):
         return round(float(spearmanr(ff, x).statistic), 3) if len(set(x))>1 and len(set(ff))>1 else None
     print("Evaluables",len(rows),"grados 0–4",np.bincount(grades,minlength=5),
-          "Spearman grado vs FF",rho(grades),"señal vs FF",rho(bright), "interior vs FF",rho(core) if None not in core else None)
+          "Spearman grado vs FF",rho(grades),"señal vs FF",rho(bright))
     for group in GROUP_CODES:
         subset = [r[1:4] for r in rows if r[0]==group]
         if subset:

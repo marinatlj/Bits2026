@@ -43,13 +43,21 @@ class PatternTests(unittest.TestCase):
         record["p"]["votes"][a,b,"right"] = -1
         self.assertEqual(lib.rank_scores([record]),{"p":0})
 
-    def test_low_reliability_does_not_drive_grade(self):
+    def test_low_reliability_excluded_from_comparisons(self):
         r = example()
         seg = r["seg"]
         seg["confidence"][seg["labels"]==6] = 0.1
         evaluate(r)
         f = next(f for f in r["findings"] if f["label"]==6)
-        self.assertIsNone(f["fat_infiltration"]["grade"])
+        self.assertTrue(f["fat"]["evidence"])
+        self.assertFalse(any(label == 6 for label, _ in lib.automatic_rows(r, []).values()))
+
+    def test_ir_abstains(self):
+        r = example()
+        r["volume"].meta["scanning_sequence"] = ["IR"]
+        self.assertFalse(evaluate(r))
+        self.assertIn("inversión-recuperación", ex.report(r))
+        self.assertNotIn("md-priority", ex.report(r))
 
     def test_no_unintended_cross_region_pairs(self):
         p = next(p for p in lib.PATTERNS if p["code"] == "RYR1")

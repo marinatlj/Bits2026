@@ -37,6 +37,29 @@ GROUPS = {
 SIDE = {"L": "left", "R": "right"}
 
 
+def read_mha_bytes(data: bytes) -> np.ndarray:
+    """Minimal in-memory MetaImage (.mha, ElementDataFile = LOCAL) reader -> array (z, y, x).
+    Avoids temporary files (SimpleITK can only read .mha from disk)."""
+    import zlib
+    end = data.index(b"ElementDataFile")
+    end = data.index(bytes([10]), end) + 1  # end of the ElementDataFile line
+    hdr = {}
+    for line in data[:end].decode("latin1").splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            hdr[k.strip()] = v.strip()
+    raw = data[end:]
+    if hdr.get("CompressedData", "False").lower() == "true":
+        raw = zlib.decompress(raw)
+    types = {"MET_UCHAR": np.uint8, "MET_CHAR": np.int8, "MET_USHORT": np.uint16, "MET_SHORT": np.int16,
+             "MET_UINT": np.uint32, "MET_INT": np.int32, "MET_FLOAT": np.float32, "MET_DOUBLE": np.float64}
+    dt = np.dtype(types[hdr["ElementType"]])
+    if hdr.get("BinaryDataByteOrderMSB", hdr.get("ElementByteOrderMSB", "False")).lower() == "true":
+        dt = dt.newbyteorder(">")
+    dims = [int(x) for x in hdr["DimSize"].split()]
+    return np.frombuffer(raw, dtype=dt, count=int(np.prod(dims))).reshape(dims[::-1])
+
+
 def _members(zf):
     return [n for n in zf.namelist() if not n.startswith("__MACOSX") and ".DS_Store" not in n]
 
@@ -60,13 +83,10 @@ def load_subject(path):
             import pydicom
             water = pydicom.dcmread(io.BytesIO(zf.read(find(f"_WATER_stack{st}.dcm")))).pixel_array.astype(np.float32)
         masks = {}
-        with tempfile.TemporaryDirectory(prefix="myoseg_") as tmp:  # SimpleITK reads .mha from files
-            for n in names:
-                m = re.search(rf"_stack{st}_([LR])_(\w\w)\.mha$", n)
-                if m:
-                    f = os.path.join(tmp, "m.mha")
-                    open(f, "wb").write(zf.read(n))
-                    masks[(m.group(2), m.group(1))] = sitk.GetArrayFromImage(sitk.ReadImage(f)) > 0
+        for n in names:
+            m = re.search(rf"_stack{st}_([LR])_(\w\w)\.mha$", n)
+            if m:
+                masks[(m.group(2), m.group(1))] = read_mha_bytes(zf.read(n)) > 0
         yield subject, st, fat_img, {"fat": fat, "water": water, "inphase": fat + water}, masks
 
 

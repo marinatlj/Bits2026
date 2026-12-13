@@ -50,8 +50,8 @@ def automatic_rows(result, excluded):
     """Separate T1 signal from reviewed grades. Keep matched, reliable slices only."""
     data = {}
     for f in result["findings"]:
-        est = f.get("fat_infiltration") or {}
-        if est.get("sensitivity") or f["status"] != "identificado" or est.get("grade") is None or f["side"] not in ("left", "right"):
+        est = f.get("fat") or {}
+        if f["status"] != "identificado" or est.get("grade") is None or f["side"] not in ("left", "right"):
             continue
         for row in est["evidence"]:
             k = row["slice"]
@@ -116,14 +116,14 @@ def paired_signal(pattern, data, jump, *, gaps=(), counts=None):
             if len(run)<2:
                 continue
             def avg(at, key):
-                return sum(100 * r[at][key] / r[at]["pixels"] for r in run) / len(run)
-            x, y = avg(1,"bright_pixels"), avg(2,"bright_pixels")
+                return sum(100 * r[at][key] / r[at]["n"] for r in run) / len(run)
+            x, y = avg(1,"fatty"), avg(2,"fatty")
             # A single opposite slice vetoes a directional conclusion for this run.
             def sign(r):
                 u,v = r[1:]
-                if u["low_count"]*v["pixels"] > v["high_count"]*u["pixels"]:
+                if u["lo"]*v["n"] > v["hi"]*u["n"]:
                     return 1
-                if v["low_count"]*u["pixels"] > u["high_count"]*v["pixels"]:
+                if v["lo"]*u["n"] > u["hi"]*v["n"]:
                     return -1
                 return 0
             directions = [sign(r) for r in run]
@@ -178,7 +178,7 @@ def overview(records):
     Un lado ausente aporta cero. Solo se destacan hasta tres índices positivos, sin resolver empates en el límite.</p>
     <p>Se cuenta cada pareja muscular una vez, aunque aparezca en ambos lados.
     Se necesitan al menos dos cortes contiguos del mismo lado, sin saltos de adquisición.
-    Se excluyen grados inestables. Si los lados o tramos difieren, la pareja queda indeterminada.
+    Se comparan señales por corte en contornos identificados. El grado global puede variar. Si los lados o tramos difieren, la pareja queda indeterminada.
     La cobertura indica parejas observadas sobre las codificadas en cada ficha.</p>
     <div style="overflow:auto"><table><thead><tr><th>Grupo</th><th>Coinciden</th><th>Contradicen</th>
     <th>Indeterminadas</th><th>Sin datos</th><th>Cobertura</th><th>Índice</th></tr></thead><tbody>""" + "".join(rows) + """
@@ -219,7 +219,7 @@ def panel(result, jump, excluded=()):
         <p><b>Mayor afectación descrita</b> · {names('higher')}</p>
         <p><b>Preservación relativa</b> · {names('lower')}</p>
         {extra}<p>{escape(p['context'])}</p><p><small>{refs}</small></p>{summary}{automatic}</details>""")
-    matrix = overview(records) if any("fat_infiltration" in f for f in result["findings"]) else ""
+    matrix = overview(records) if auto else ""
     return matrix + f"""<details class="md-literature"><summary>Patrones publicados · {len(blocks)} grupos</summary>
     <p>{intro} Los patrones se solapan. Esta selección bibliográfica no está validada como
     clasificador y no estima probabilidades. La ausencia de una medición no implica preservación.</p>

@@ -65,7 +65,7 @@ def _fat(result, label, active=None):
     and basis (method and measurement). Missing input means no assessment.
     """
     lines = []
-    est = next((f.get("fat_infiltration") for f in result["findings"] if f["label"] == label), None)
+    est = next((f.get("fat") for f in result["findings"] if f["label"] == label), None)
     if est:
         grade = est["grade"]
         if grade is None:
@@ -74,26 +74,19 @@ def _fat(result, label, active=None):
             k = est["evidence_slice"]
             lo, hi = est["grade_range"]
             lines.append(f'<span class="md-t1">Grado T1 estimado {grade}/4 · {grading.GRADE_NAMES[grade]} · '
-                         f'{est["bright_pct"]:.1f}% de píxeles brillantes en {len(est["evidence"])} cortes. '
+                         f'{est["pct"]:.1f}% de píxeles brillantes en {len(est["evidence"])} cortes. '
                          f'Rango al variar el umbral {lo}–{hi}. '
                          f'{_jump(label,k,f"Corte representativo · {k}")}</span>')
-            if est.get("sensitivity"):
-                lines.append("<b>Revisar antes de interpretar</b> · " + ". ".join(est["sensitivity"]) + ".")
+            if est.get("flags"):
+                lines.append("<b>Revisar antes de interpretar</b> · " + escape(". ".join(est["flags"])) + ".")
                 if est["influential"]:
                     lines.append("Cortes influyentes " + " ".join(_jump(label,i,str(i)) for i in est["influential"]))
-            if est.get("core_pct") is not None:
-                lines.append(f'Interior {est["core_pct"]:.1f}% brillante · cobertura {est["coverage"]:.1%}.')
-            if est["recovered_pixels"]:
-                lines.append(f'Antes de completar el contorno {est["original_pct"]:.1f}%.' if est["original_pct"] is not None
-                             else "Sin estimación previa a la corrección del contorno.")
+            lines.append(f'Cobertura de la medición {est["coverage"]:.1%}.')
             if active is not None:
                 row = next((r for r in est["evidence"] if r["slice"] == active), None)
-                lines.append(f'Corte {active} · {row["bright_pixels"]}/{row["pixels"]} píxeles brillantes · '
-                             f'umbral {row["threshold"]:.1f} · {row["recovered_pixels"]} píxeles añadidos.'
+                lines.append(f'Corte {active} · {row["fatty"]}/{row["n"]} píxeles brillantes · '
+                             f'umbral {row["threshold"]:.1f}.'
                              if row else "Este corte no contribuyó al grado.")
-        if est["pdff"]:
-            d = est["pdff"]
-            lines.append(f'Dixon PDFF · {d["pct"]:.1f}% ' + _jump(label,d["evidence_slice"],"Ver referencia"))
     for item in (result.get("fat") or {}).get(label, []):
         k = item.get("slice")
         if not isinstance(k, (int, np.integer)) or not 0 <= k < result["volume"].n_slices:
@@ -252,7 +245,7 @@ def report(result):
             if not np.isfinite(image).all() or image.max() == image.min()]
     quality = ("Cortes sin contraste o con valores no válidos. No evaluables " +
                " ".join(_jump(-1,k,str(k)) for k in flat)) if flat else ""
-    groups = {"No evaluables": [], "Revisar identificación o continuidad": [], "Superan los controles disponibles": []}
+    groups = {"No evaluables": [], "Revisar identificación o continuidad": [], "Identificación y continuidad sin alertas": []}
     for f in muscles:
         label, k = f["label"], f["best_slice"]
         pts = result["profiles"][label]
@@ -289,13 +282,18 @@ def report(result):
     src = "Simulación" if result.get("demo") or result["volume"].meta.get("synthetic") else "Serie local"
     counts = " · ".join(f"{key} ({len(rows)})" for key,rows in groups.items())
     fat = "Hay anotaciones aportadas por separado." if result.get("fat") else "Infiltración grasa sin evaluar."
-    estimates = [f["fat_infiltration"] for f in muscles if f.get("fat_infiltration")]
+    estimates = [f["fat"] for f in muscles if f.get("fat")]
     if estimates:
         valid = [e for e in estimates if e["grade"] is not None]
         dist = " · ".join(f"G{i} ({sum(e['grade']==i for e in valid)})" for i in range(5))
-        fat = (f"<br><b>Infiltración estimada en T1 · Mercuri modificado</b> · {len(valid)} de {len(estimates)} "
-               f"detecciones evaluables. {sum(bool(e.get('sensitivity')) for e in valid)} requieren revisar la estabilidad. {dist}.<br>Grado global por músculo y lado. La señal brillante es una aproximación, "
+        fat = (f"<br><b>Infiltración en T1 · Mercuri estimado</b> · {len(valid)} de {len(estimates)} "
+               f"detecciones evaluables. {sum(bool(e.get('flags')) for e in valid)} requieren revisar el contorno o la estabilidad. {dist}.<br>Grado global por músculo y lado. La señal brillante es una aproximación, "
                "no una fracción grasa cuantitativa. Seleccione Señal T1 para revisar el corte representativo.")
+    fs = result.get("fat_summary") or {}
+    if estimates and not valid:
+        fat = "<b>Sin grados evaluables. No se priorizan patrones automáticos.</b>"
+    if fs.get("reason") or fs.get("warning"):
+        fat += " <b>Revisar la serie.</b> " + escape(fs.get("reason") or fs["warning"])
     return f"""<section class="md-evidence md-report">
     <h2>Informe de RM muscular · {src}</h2>
     <p><b>Conclusión diagnóstica pendiente.</b> El modelo localiza y delimita músculos.
