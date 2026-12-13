@@ -288,7 +288,7 @@ def report(result):
         dist = " · ".join(f"G{i} ({sum(e['grade']==i for e in valid)})" for i in range(5))
         fat = (f"<br><b>Infiltración en T1 · Mercuri estimado</b> · {len(valid)} de {len(estimates)} "
                f"detecciones evaluables. {sum(bool(e.get('flags')) for e in valid)} requieren revisar el contorno o la estabilidad. {dist}.<br>Grado global por músculo y lado. La señal brillante es una aproximación, "
-               "no una fracción grasa cuantitativa. Seleccione Señal T1 para revisar el corte representativo.")
+               "no una fracción grasa cuantitativa. Seleccione un músculo para ver en ámbar los vóxeles contados en su corte representativo.")
     fs = result.get("fat_summary") or {}
     if estimates and not valid:
         fat = "<b>Sin grados evaluables. No se priorizan patrones automáticos.</b>"
