@@ -1,47 +1,81 @@
 # MyoLens
 
-**Identificación, contorno y gradación de la infiltración grasa en RM muscular pediátrica.**
+**Visor de resonancia magnética muscular pediátrica**
 
-MyoLens recibe una serie de RM axial T1 de cuerpo entero de un niño y devuelve, para cada músculo y lado,
-su contorno en cada corte, si ese contorno es fiable (✅ identificado · ⚠️ dudoso · ⛔ no evaluable, siempre con
-el motivo) y su **grado de Mercuri estimado**. Cada resultado enlaza con los cortes que lo sustentan.
-Todo se procesa en local y en memoria.
+[Python](app.py) · Gradio · DICOM · [Segmentación](myolens/segment.py) · [Análisis por músculo](myolens/grading.py)
 
-| | |
-|---|---|
-| Segmentación | MuscleMap whole-body v1.4 (MIT), adaptada al tamaño del niño · verificación opcional con TotalSegmentator `total_mr` (Apache-2.0) |
-| Gradación de grasa | Reglas explicables calibradas en cada corte con la propia imagen; validada frente a PDFF Dixon y frente a los patrones publicados |
-| Visor | Gradio local, con paletas para daltonismo, panel de evidencia por corte e informe trazable |
+MyoLens delimita los músculos en una serie de resonancia magnética T1 y estima la infiltración grasa en cada lado del cuerpo. Al seleccionar un músculo en el informe, el visor muestra los cortes que sustentan la estimación y explica qué contornos conviene revisar.
 
-## Estructura del repositorio
+![El mismo corte sintético de ambos muslos, primero en escala de grises y luego con seis contornos de colores](docs/myolens-demo.png)
 
+*Comparación preparada con el [ejemplo sintético](myolens/example.py). Tanto la imagen como las máscaras son simuladas.*
+
+[Probar la demo](#probar-la-demo) · [Cómo funciona](#cómo-funciona) · [Evaluación](#evaluación) · [Documentación técnica](#documentación-técnica)
+
+## Probar la demo
+
+Para recorrer el visor sin GPU, pesos ni datos de pacientes, usa la rama [marc-explainability](https://github.com/marinatlj/Bits2026/tree/marc-explainability). Necesitas Git, Python 3.11 de 64 bits y conexión para la instalación inicial.
+
+```bash
+git clone --branch marc-explainability --single-branch https://github.com/marinatlj/Bits2026.git MyoLens-demo
+cd MyoLens-demo
 ```
-app.py, viewer.css          visor MyoLens (python app.py → http://127.0.0.1:7860)
-Instalar-MyoLens.cmd        instalación en Windows (entorno, dependencias y pesos públicos)
-Iniciar-MyoLens.cmd         arranque del visor en Windows, sin red
-run_case.py                 análisis sin interfaz (solo métricas agregadas)
-myolens/                    código: lectura DICOM, segmentación, análisis, gradación, explicabilidad
-tests/                      pruebas con datos sintéticos (python -m pytest tests)
-tools/                      validación: benchmarks MyoSegmenTUM, niños sintéticos, PDFF, literatura
-slurm/                      trabajos de MareNostrum para esas validaciones
-experimentos/lora/          adaptador LoRA y validación dejando un caso fuera (probado y descartado)
-docs/                       patrones de la literatura, guía de MareNostrum y artículos de referencia (CC BY)
+
+<details>
+<summary><strong>Windows · PowerShell</strong></summary>
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-demo.txt
+.\Iniciar-MyoLens.cmd
 ```
+
+</details>
+
+<details>
+<summary><strong>macOS y Linux</strong></summary>
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements-demo.txt
+PYTHONPATH="$PWD/tools/offline" MD_HOST=127.0.0.1 MD_PORT=7870 GRADIO_SHARE=False HF_HUB_OFFLINE=1 .venv/bin/python -B app.py
+```
+
+</details>
+
+Abre [el visor local](http://127.0.0.1:7870) y pulsa **Abrir ejemplo sintético**.
+Despliega **Patrones publicados** para inspeccionar las comparaciones y los cortes.
+El botón **Analizar** ejecuta inferencia y necesita la instalación completa de la rama `main`.
+La puntuación de patrones es experimental. No estima probabilidad de enfermedad.
+
+Mantén los datos reales fuera de Git y de carpetas sincronizadas. Úsalos solo en
+entornos autorizados. Para una presentación pública utiliza exclusivamente la demo.
+El filtro de conexiones Python es una precaución adicional, no sustituye al aislamiento de red.
 
 ## Cómo funciona
-1. **Segmentación**: modelo de cuerpo entero de [MuscleMap](https://github.com/MuscleMap/MuscleMap) (UNet 2D, 113 etiquetas, código MIT) reimplementado sobre arrays.
-2. **Adaptación al tamaño del niño**: el modelo se entrenó con adultos. A escala 1:1, el muslo de un niño de 5 años se confunde con una pantorrilla adulta, o directamente no se detecta. Por eso se prueba una serie de ampliaciones (1–3×) y se elige la que maximiza *cobertura del cuerpo × confianza*. La tabla de puntuaciones se muestra en el visor.
-3. **Ensemble**: tres escalas alrededor de la mejor, más el espejo izquierda/derecha con intercambio de etiquetas. Se promedian las probabilidades y se calcula el **acuerdo** entre variantes en cada vóxel.
-4. **Verificación cruzada** con TotalSegmentator `total_mr` (Apache-2.0) en las estructuras comunes: glúteos, iliopsoas, autóctonos, fémur y sacro.
-5. **Reglas transparentes**:
-   - región de cada corte según el área muscular por región, con rodilla cuando hay muslo y pierna a la vez;
-   - músculos esperados no detectados;
-   - coherencia de lateralidad y simetría izquierda/derecha;
-   - recorte por el borde del campo de visión → "no evaluable".
 
-   Los umbrales están en `myolens/analysis.py`.
-6. **Gradación de la grasa** (`myolens/grading.py`): % del interior de cada músculo con señal de grasa → grado de Mercuri estimado (sección propia más abajo).
-7. **Explicabilidad** (`myolens/explainability.py`, `myolens/literature.py`): perfil corte a corte de cada músculo, informe con enlaces a los cortes que conviene revisar y comparación con los patrones publicados.
+1. **Adaptar la escala.** El modelo de [MuscleMap](https://github.com/MuscleMap/MuscleMap) se entrenó con adultos. Para localizar músculos más pequeños, MyoLens compara varias ampliaciones y elige la que mejor combina cobertura y confianza.
+2. **Revisar los contornos.** El sistema compara las segmentaciones obtenidas a distintas escalas y al reflejar la imagen. Si un músculo queda fuera del campo de visión, el informe indica por qué no se puede evaluar.
+3. **Explorar la estimación.** El visor resalta en ámbar la señal que se ha contado como grasa. Desde el informe se puede saltar al corte de mayor área y al de menor acuerdo entre segmentaciones.
+
+## Evaluación
+
+¿Qué cambia al adaptar la escala? El equipo redujo imágenes de adultos de MyoSegmenTUM y sus máscaras manuales para simular músculos de menor tamaño. El coeficiente Dice mide el solapamiento con esas máscaras. Un valor de 1 indica coincidencia completa.
+
+| Tamaño respecto al original | Dice con escala fija | Dice con escala automática |
+|---|---:|---:|
+| 100 % | 0,79 | 0,79–0,80 |
+| 50 % | 0,44 | 0,74 |
+| 40 % | 0,01 | **0,76** |
+
+**Alcance de los resultados.** La tabla recoge pruebas de segmentación con datos de adultos y versiones reducidas. La comparación de la gradación con PDFF Dixon también se hizo en adultos. Los casos pediátricos carecen de una referencia experta para calibrar los umbrales. El grado de Mercuri estimado es exploratorio.
+
+## Documentación técnica
+
+La rama `main` contiene el visor completo. El lanzador de Windows usa el puerto `7870`. Al ejecutar `python app.py` directamente, el puerto predeterminado es `7860`, configurable con `MD_PORT`.
+
+<details>
+<summary><strong>Instalación completa y uso local</strong></summary>
 
 ## Instalación completa para analizar RM en local
 
@@ -99,37 +133,6 @@ Verifica sus sumas SHA-256 antes de instalarlos en directorios excluidos de Git.
 Los artículos, la validación Dixon de adultos y los adaptadores de entrenamiento
 no son necesarios para la inferencia.
 
-## Demo ligera sin pesos (alternativa)
-
-Selecciona la rama `marc-explainability` y abre una terminal en la raíz.
-Instala Python 3.11 de 64 bits. La primera instalación requiere conexión.
-La demo utiliza datos inventados y funciona sin GPU, pesos ni casos.
-
-**Windows · PowerShell**
-
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-demo.txt
-.\Iniciar-MyoLens.cmd
-```
-
-**macOS o Linux**
-
-```bash
-python3.11 -m venv .venv
-.venv/bin/python -m pip install -r requirements-demo.txt
-PYTHONPATH="$PWD/tools/offline" MD_HOST=127.0.0.1 MD_PORT=7870 GRADIO_SHARE=False HF_HUB_OFFLINE=1 .venv/bin/python -B app.py
-```
-
-Abre [el visor local](http://127.0.0.1:7870) y pulsa **Abrir ejemplo sintético**.
-Despliega **Patrones publicados** para inspeccionar las comparaciones y los cortes.
-El botón **Analizar** ejecuta inferencia y necesita la instalación completa de abajo.
-La puntuación de patrones es experimental. No estima probabilidad de enfermedad.
-
-Mantén los datos reales fuera de Git y de carpetas sincronizadas. Úsalos solo en
-entornos autorizados. Para una presentación pública utiliza exclusivamente la demo.
-El filtro de conexiones Python es una precaución adicional, no sustituye al aislamiento de red.
-
 **Entrada**: una serie DICOM axial T1 (carpeta), leída en solo lectura.
 **Salida**: para cada corte, la etiqueta y el contorno de cada músculo y su lado, la región anatómica del corte, una cuadrícula explicativa opcional y una tabla de hallazgos por músculo (estado ✅ identificado / ⚠️ dudoso / ⛔ no evaluable, con el motivo y los cortes que lo sustentan) y el **grado de Mercuri estimado** con su % de volumen graso, su rango y los cortes que lo sustentan.
 
@@ -144,7 +147,7 @@ Todo se hace **en memoria**: no se guardan imágenes, máscaras ni informes. La 
 
 ## Visor de explicabilidad en el equipo local
 
-Con el entorno de este portátil ya instalado, ejecuta `Iniciar-MyoLens.cmd` y abre
+Tras completar la instalación en Windows, ejecuta `Iniciar-MyoLens.cmd` y abre
 `http://127.0.0.1:7870`. El lanzador utiliza `third_party/myolens-env`, la configuración
 incluida en `tools/offline/sitecustomize.py` y lotes de un corte. Si falta ese entorno usa `.venv`. Los pesos y entornos no se incluyen en Git.
 
@@ -157,6 +160,46 @@ incluida en `tools/offline/sitecustomize.py` y lotes de un corte. Si falta ese e
 
 Consulta [Patrones e infiltración](docs/PATRONES.md) para interpretar el grado T1
 exploratorio, las referencias Dixon y las comparaciones de señal por lado.
+
+</details>
+
+<details>
+<summary><strong>Estructura y algoritmo de segmentación</strong></summary>
+
+## Estructura del repositorio
+
+```
+app.py, viewer.css          visor MyoLens (python app.py → http://127.0.0.1:7860)
+Instalar-MyoLens.cmd        instalación en Windows (entorno, dependencias y pesos públicos)
+Iniciar-MyoLens.cmd         arranque del visor en Windows, sin red
+run_case.py                 análisis sin interfaz (solo métricas agregadas)
+myolens/                    código: lectura DICOM, segmentación, análisis, gradación, explicabilidad
+tests/                      pruebas con datos sintéticos (python -m pytest tests)
+tools/                      validación: benchmarks MyoSegmenTUM, niños sintéticos, PDFF, literatura
+slurm/                      trabajos de MareNostrum para esas validaciones
+experimentos/lora/          adaptador LoRA y validación dejando un caso fuera (probado y descartado)
+docs/                       patrones de la literatura, guía de MareNostrum y artículos de referencia (CC BY)
+```
+
+## Cómo funciona
+1. **Segmentación**: modelo de cuerpo entero de [MuscleMap](https://github.com/MuscleMap/MuscleMap) (UNet 2D, 113 etiquetas, código MIT) reimplementado sobre arrays.
+2. **Adaptación al tamaño del niño**: el modelo se entrenó con adultos. A escala 1:1, el muslo de un niño de 5 años se confunde con una pantorrilla adulta, o directamente no se detecta. Por eso se prueba una serie de ampliaciones (1–3×) y se elige la que maximiza *cobertura del cuerpo × confianza*. La tabla de puntuaciones se muestra en el visor.
+3. **Ensemble**: tres escalas alrededor de la mejor, más el espejo izquierda/derecha con intercambio de etiquetas. Se promedian las probabilidades y se calcula el **acuerdo** entre variantes en cada vóxel.
+4. **Verificación cruzada** con TotalSegmentator `total_mr` (Apache-2.0) en las estructuras comunes: glúteos, iliopsoas, autóctonos, fémur y sacro.
+5. **Reglas transparentes**:
+   - región de cada corte según el área muscular por región, con rodilla cuando hay muslo y pierna a la vez;
+   - músculos esperados no detectados;
+   - coherencia de lateralidad y simetría izquierda/derecha;
+   - recorte por el borde del campo de visión → "no evaluable".
+
+   Los umbrales están en `myolens/analysis.py`.
+6. **Gradación de la grasa** (`myolens/grading.py`): % del interior de cada músculo con señal de grasa → grado de Mercuri estimado (sección propia más abajo).
+7. **Explicabilidad** (`myolens/explainability.py`, `myolens/literature.py`): perfil corte a corte de cada músculo, informe con enlaces a los cortes que conviene revisar y comparación con los patrones publicados.
+
+</details>
+
+<details>
+<summary><strong>Gradación de la infiltración grasa</strong></summary>
 
 ## Gradación de la infiltración grasa (Mercuri estimado en T1)
 Módulo `myolens/grading.py`, basado en la rama de Marc (`marc-explainability`, solo la gradación, sin informe).
@@ -204,6 +247,11 @@ El informe enlaza los cortes representativos e influyentes y separa los grados o
 La comprobación de Dixon se ejecuta por separado. El visor no requiere máscaras ni grados de experto.
 La concordancia por parejas de la tabla anterior evalúa el patrón conocido. La priorización del informe compara todas las fichas sobre cortes compartidos y puede abstenerse. Ambas pruebas reutilizan casos de desarrollo.
 
+</details>
+
+<details>
+<summary><strong>Pruebas de segmentación y adaptación de escala</strong></summary>
+
 ## Validación de la serie, fantoma sintético y benchmark
 - **Validación de la serie** (`io_dicom.validate_series`): exige RM, una sola serie, cortes axiales y geometría coherente; rechaza cortes duplicados; trata `MONOCHROME1`. Además **detecta saltos entre cortes**: el visor los avisa en el resumen y en el propio corte, y la z mostrada es la posición real.
 - **Fantoma sintético** (`myolens/phantom.py`): muslos inventados generados en memoria, con referencia y un salto de 12 mm. Es la opción "★ Fantoma sintético" del visor, para demos públicas sin datos de pacientes. Su anatomía es muy simplificada, así que no sirve como medida de precisión.
@@ -223,7 +271,7 @@ El script es `tools/synthetic_children.py`, que se ejecuta en MareNostrum con `s
 | 0,5 | 0,44 | 0,74 |
 | 0,4 (≈ ryr1/tpm3) | **0,01** | **0,76** |
 
-Sin adaptación, el modelo falla por completo en niños pequeños.
+El mayor cambio se observa en las imágenes reducidas al 40 % del tamaño original.
 
 **Regla de elección de escala** (`tools/scale_study.py`, `tools/scale_rules.py`, `tools/compare_scale_rules.py`, `tools/robust_report.py`):
 - Una variante "meseta" (la mayor ampliación con ≥ p de la mejor puntuación) mejora en los sintéticos: 0,736 → 0,750 con p = 0,95.
@@ -233,6 +281,11 @@ Sin adaptación, el modelo falla por completo en niños pequeños.
 **Limpieza anatómica** (`myolens/cleanup.py`, activada por defecto): en cada corte, cada músculo se queda con su pieza principal, y los trozos sueltos pasan al músculo que los rodea o se eliminan. La validación (`tools/validate_cleanup.py`) da:
 - Dice frente a referencia manual sin cambios (0,7476 → 0,7476);
 - fragmentación en los casos reales de 1,107 a 1,018, menor en las 20 series.
+
+</details>
+
+<details>
+<summary><strong>Experimentos con LoRA en MareNostrum</strong></summary>
 
 ## Adaptador LoRA (MareNostrum)
 - `experimentos/lora/train_adapter.py` envuelve las convoluciones del UNet con adaptadores LoRA. La base queda congelada y la parte añadida empieza inicializada a cero.
@@ -247,11 +300,16 @@ Sin referencia experta no se puede demostrar que mejore. Solo se puede medir si 
 ## Validación dejando un caso fuera (MareNostrum)
 `experimentos/lora/loco.py` entrena el adaptador con 9 casos y evalúa el modelo base y el modelo con LoRA en el 10.º. Se ejecutan 10 casos × 4 configuraciones como job array (`slurm/loco_array.sh`), y `experimentos/lora/loco_report.py` resume los resultados. Ver [docs/MARENOSTRUM.md](docs/MARENOSTRUM.md).
 
+</details>
+
+<details>
+<summary><strong>Requisitos del reto y reproducibilidad</strong></summary>
+
 ## Requisitos del reto: dónde se cumple cada uno
 
 | Requisito | En MyoLens |
 |---|---|
-| **Entradas y salidas definidas** | Entra una serie DICOM axial T1, leída en solo lectura. Sale, por músculo y lado: contorno y etiqueta en cada corte, estado (✅ identificado / ⚠️ dudoso / ⛔ no evaluable) con su motivo, y **grado de Mercuri estimado** con su % y su rango. Detalle más abajo. |
+| **Entradas y salidas definidas** | Entra una serie DICOM axial T1, leída en solo lectura. Sale, por músculo y lado: contorno y etiqueta en cada corte, estado (✅ identificado / ⚠️ dudoso / ⛔ no evaluable) con su motivo, y **grado de Mercuri estimado** con su % y su rango.  |
 | **Hallazgos verificables** | Cada hallazgo enlaza con su fuente: clic en una fila o elegir un músculo → el visor salta a su corte representativo y muestra el contorno y los vóxeles contados como grasa (ámbar). El panel de evidencia lista los cortes que sustentan el grado, con botones para ir a cada uno. |
 | **Descripción de la afectación** | Músculo, lado y grado de infiltración. Los **relativamente conservados** son el grado 0 (≤ 5 %). **"Unable to assess" = "no evaluable"**, siempre con el motivo: cortado por el campo de visión, contorno con huecos, cortes útiles insuficientes, músculo esperado no detectado, o serie no apta (inversión-recuperación, o sin contraste grasa/músculo). |
 | **Evaluación específica** | No hay referencia experta para los casos, así que se usan tres referencias independientes:<br>· **Segmentación** frente a máscaras manuales (MyoSegmenTUM): Dice 0,79 en adultos y 0,76 en niños sintéticos al 40 %. Compartimentos **correctamente identificados** (Dice ≥ 0,5): 100 % en adultos y 98 % en niños sintéticos.<br>· **Grados** frente a PDFF Dixon: ±1 grado en el 98 %, kappa ponderada 0,84.<br>· **Casos reales** frente a los patrones de la literatura: concordancia 0,94 (32 pares, 6 enfermedades). |
@@ -268,6 +326,7 @@ Sin referencia experta no se puede demostrar que mejore. Solo se puede medir si 
 | **Recursos de cálculo** | Portátil con GPU NVIDIA RTX 3060 de 6 GB: alrededor de 1 min por serie (segmentación) y menos de 1 s (gradación). También funciona en CPU, más despacio. Las validaciones masivas se hicieron en MareNostrum 5 ACC (1 GPU, 5–6 min por lote, `slurm/`). |
 | **Orden** | `python app.py` → elegir la serie → Analizar (TotalSegmentator apagado) → seleccionar músculos. Sin interfaz: `python run_case.py "<carpeta>" --details` (solo métricas agregadas). |
 
+</details>
 
 ## Limitaciones conocidas
 - Pies y tobillo no están en el modelo → se marcan como "sin músculos modelados".
